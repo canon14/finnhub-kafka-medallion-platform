@@ -35,13 +35,13 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     finnhub_api_key: str
-    finnhub_ws_url: str = ${FINNHUB_WS_URL}
+    finnhub_ws_url: str = "wss://ws.finnhub.io"
     # Comma-separated tickers; parsed into `symbols` below.
-    finnhub_symbols: str = ${FINNHUB_SYMBOLS}
+    finnhub_symbols: str = "AAPL,MSFT,NVDA,SPY"
 
-    kafka_bootstrap_servers: str = ${KAFKA_BOOTSTRAP_SERVERS}
-    kafka_trades_topic: str = ${KAFKA_TRADES_TOPIC}
-    kafka_dlq_topic: str = ${KAFKA_DLQ_TOPIC}
+    kafka_bootstrap_servers: str = "kafka:9092"
+    kafka_trades_topic: str = "finnhub.trades.raw"
+    kafka_dlq_topic: str = "finnhub.trades.dlq"
 
     # WebSocket reconnect delay grows between min and max (see `run()`).
     ws_reconnect_min_sec: float = 1.0
