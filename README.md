@@ -22,8 +22,18 @@ Finnhub WS  →  Kafka (finnhub.trades.raw)  →  Postgres (raw_finnhub_trades)
 2. Start infrastructure from the repo root:
 
    ```bash
-   docker compose -f docker/docker-compose.yml up -d
+   docker compose -f docker/docker-compose.yml --env-file .env up -d
    ```
+
+   To run ingestion **inside** the Compose network (`kafka:9092`, `postgres` — same as repo `.env`), build one shared image (`docker/ingestion.Dockerfile` installs the project via `pip install .` from `pyproject.toml`) and start producer + consumer:
+
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file .env up -d --build finnhub-producer postgres-consumer
+   ```
+
+   After code or dependency changes, rebuild with `--build`. Locally you can also `pip install -e .` and run `finnhub-producer` / `finnhub-postgres-consumer` from the repo root.
+
+   `finnhub_airflow_init` is a **one-shot** container: it runs DB migrations and creates the `admin` user, then **exits**. That is expected—check with `docker compose ... ps -a` for `Exited (0)`, not `Up`. Web UI: http://localhost:8081 (login `admin` / `admin`). Ensure `.env` includes `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN` (see `.env.example`).
 
 3. Install the package (Python 3.11+) and run producer and consumer as described in the READMEs above. On the host, use `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` and `POSTGRES_HOST=localhost` where noted.
 

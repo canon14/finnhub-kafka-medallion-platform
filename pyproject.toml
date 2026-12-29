@@ -18,6 +18,10 @@ dependencies = [
     "psycopg[binary]>=3.2.0",
 ]
 
+[project.scripts]
+finnhub-producer = "ingestion.producer.finnhub_producer:main"
+finnhub-postgres-consumer = "ingestion.consumer.postgres_consumer:main"
+
 [project.optional-dependencies]
 cloud = [
     "boto3>=1.35,<2",

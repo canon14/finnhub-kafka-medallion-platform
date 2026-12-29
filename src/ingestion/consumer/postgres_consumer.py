@@ -59,15 +59,15 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    kafka_bootstrap_servers: str = ${KAFKA_BOOTSTRAP_SERVERS}
-    kafka_trades_topic: str = ${KAFKA_TRADES_TOPIC}
-    kafka_consumer_group: str = ${KAFKA_CONSUMER_GROUP}
+    kafka_bootstrap_servers: str = "kafka:9092"
+    kafka_trades_topic: str = "finnhub.trades.raw"
+    kafka_consumer_group: str = "finnhub-pg-consumer"
 
-    postgres_host: str = ${POSTGRES_HOST}
-    postgres_port: int = ${POSTGRES_PORT}
-    postgres_db: str = ${POSTGRES_DB}
-    postgres_user: str = ${POSTGRES_USER}
-    postgres_password: str = ${POSTGRES_PASSWORD}
+    postgres_host: str = "postgres"
+    postgres_port: int = 5432
+    postgres_db: str = "finnhub_stream"
+    postgres_user: str = "finnhub_user"
+    postgres_password: str = "change_me_local_only"
 
     batch_size: int = 100
     flush_interval_sec: float = 5.0
