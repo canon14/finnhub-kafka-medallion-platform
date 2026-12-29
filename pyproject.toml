@@ -1,0 +1,78 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "finnhub-medallion"
+version = "0.1.0"
+description = "Finnhub streaming ingestion, Kafka, and medallion warehouse pipelines"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = { text = "Proprietary" }
+authors = [{ name = "Max Ladmin" }]
+dependencies = [
+    "confluent-kafka>=2.5.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "websockets>=13.0",
+    "psycopg[binary]>=3.2.0",
+]
+
+[project.optional-dependencies]
+cloud = [
+    "boto3>=1.35,<2",
+    "snowflake-connector-python>=3.12,<4",
+]
+airflow = [
+    "apache-airflow==2.10.4",
+]
+dev = [
+    "finnhub-medallion[airflow,cloud]",
+    "mypy>=1.13,<2",
+    "pytest>=8.3,<9",
+    "pytest-asyncio>=0.24,<1",
+    "ruff>=0.8,<1",
+    "sqlfluff>=3.3,<4",
+    "types-psycopg2>=2.9",
+    "psycopg[binary]>=3.2.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ingestion", "src/semantic", "src/warehouse"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/airflow",
+    "/transforms",
+    "/tests",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "airflow/dags", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+packages = ["ingestion", "semantic", "warehouse"]
+ignore_missing_imports = true
+strict = false
+
+[tool.sqlfluff.core]
+dialect = "postgres"
+templater = "raw"
+max_line_length = 100
+
+[tool.sqlfluff.rules.layout.long_lines]
+ignore_comment_lines = true
