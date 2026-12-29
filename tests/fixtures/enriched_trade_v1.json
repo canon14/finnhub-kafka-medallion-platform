@@ -1,0 +1,18 @@
+{
+  "event_id": "71afb7666756692909ef9e535d08080737b045253b398df6c7a5cb17b6eb803d",
+  "symbol": "AAPL",
+  "price": 150.25,
+  "volume": 100.0,
+  "trade_ts_ms": 1735567890123,
+  "trade_ts_utc": "2024-12-30T14:11:30.123000+00:00",
+  "trade_conditions": ["1", "4"],
+  "ingested_at": "2024-12-30T15:31:30.123456+00:00",
+  "source": "finnhub_ws",
+  "raw_payload": {
+    "s": "AAPL",
+    "p": 150.25,
+    "v": 100,
+    "t": 1735567890123,
+    "c": ["1", "4"]
+  }
+}

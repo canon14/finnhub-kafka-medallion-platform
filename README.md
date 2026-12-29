@@ -47,4 +47,13 @@ cd /path/to/finnhub-kafka-medallion-platform
 
 3. Install the package (Python 3.11+) and run producer and consumer as described in the READMEs above. On the host, use `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` and `POSTGRES_HOST=localhost` where noted.
 
+## Tests
+
+Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required):
+
+```bash
+pip install -e ".[dev]"
+pytest tests/test_trade_kafka_contract.py -v
+```
+
 Postgres schema and watermark tables are initialized via `docker/postgres/init.sql`.
