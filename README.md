@@ -16,10 +16,20 @@ Finnhub WS  →  Kafka (finnhub.trades.raw)  →  Postgres (raw_finnhub_trades)
                   finnhub.trades.dlq              pipeline_watermarks → …
 ```
 
+### Ingestion timing (at a glance)
+
+The **producer** does not poll Finnhub on a timer; Finnhub’s WebSocket **pushes** trades as they happen, and each frame is published to Kafka right away (with up to ~50 ms Kafka `linger.ms` batching). The **consumer** batches Kafka reads into Postgres on row count and time thresholds (`BATCH_SIZE`, `FLUSH_INTERVAL_SEC`). See [producer timing](src/ingestion/producer/README.md#timing--ingestion-latency) and [consumer batching](src/ingestion/consumer/README.md#timing--postgres-batching) for full detail.
+
 ## Local stack
 
+Run **all** `docker compose` commands from the **repository root** (where `.env` and `docker/` live). If your shell is in `src/ingestion/producer`, `cd` up first or paths like `--env-file .env` and `-f docker/docker-compose.yml` will not resolve.
+
+```bash
+cd /path/to/finnhub-kafka-medallion-platform
+```
+
 1. Copy `.env.example` to `.env` and set `FINNHUB_API_KEY` (and Postgres password).
-2. Start infrastructure from the repo root:
+2. Start infrastructure:
 
    ```bash
    docker compose -f docker/docker-compose.yml --env-file .env up -d
