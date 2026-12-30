@@ -4,3 +4,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Terraform (see infra/terraform/.gitignore)
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.*
+infra/terraform/**/terraform.tfvars
+infra/terraform/**/*.auto.tfvars
