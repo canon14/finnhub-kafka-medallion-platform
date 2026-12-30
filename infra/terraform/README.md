@@ -201,13 +201,43 @@ Optional: copy `terraform.tfvars.example` → `terraform.tfvars` for `aws_region
 
 ---
 
-## Next steps (after Step 1 is green)
+## Step B — Apply S3 + IAM (`modules/aws_s3_iam`)
 
-1. **Step B** — `modules/aws_s3_iam/` (S3 + IAM for storage integration).
-2. **Step C** — `modules/snowflake_env/` (database, schemas, warehouse, role).
-3. **Step D** — wire modules in `envs/dev/` and `terraform apply` real resources.
+The dev stack now calls this module. **First apply** creates real AWS resources (small ongoing cost if you upload data; lifecycle keeps staging near zero).
 
-Do not proceed to `apply` for real infrastructure until `plan` succeeds with your credentials.
+1. Ensure AWS + Snowflake env vars are still set (Step 1).
+2. Review the plan:
+
+   ```bash
+   cd infra/terraform/envs/dev
+   terraform plan
+   ```
+
+   Expect roughly: 1 S3 bucket (+ encryption, lifecycle, public access block), 1 IAM role, 1 inline policy. Snowflake data source is read-only.
+
+3. Apply when ready:
+
+   ```bash
+   terraform apply
+   ```
+
+4. Save outputs (needed for Step C):
+
+   ```bash
+   terraform output snowflake_storage_role_arn
+   terraform output staging_s3_url
+   ```
+
+   `snowflake_s3_trust_configured = false` is normal until Step C + a second AWS apply.
+
+Module details: [modules/aws_s3_iam/README.md](modules/aws_s3_iam/README.md).
+
+## Next steps (after Step B)
+
+1. **Step C** — `modules/snowflake_env/` + storage integration using the outputs above.
+2. **Step B (again)** — set `snowflake_storage_aws_*` in `terraform.tfvars` from `DESC STORAGE INTEGRATION`, then `apply` to finalize IAM trust.
+
+Do not proceed to `apply` until `plan` looks correct.
 
 ---
 
@@ -216,6 +246,54 @@ Do not proceed to `apply` for real infrastructure until `plan` succeeds with you
 ### `private_key` conflicts with `password`
 
 You are using JWT (`SNOWFLAKE_PRIVATE_KEY`) but a password is also loaded (often `SNOWFLAKE_PASSWORD` or `password` in `~/.snowflake/config`). Run `unset SNOWFLAKE_PASSWORD SNOWFLAKE_PROFILE` and use JWT env vars only.
+
+### AWS (new) signup — stay on Free Tier **without** activating advanced features
+
+**Activating advanced features is not a monthly subscription**, but it **removes project spend limits**, which makes accidental charges easier. Staying on **Sign up for AWS (new)** + Free Tier is reasonable for learning.
+
+On this path, AWS **manages SCPs** (you cannot edit them until advanced activation). Two practical rules:
+
+1. **Use your project’s home Region** — not necessarily `us-east-1`.  
+   [settings.aws.com](https://settings.aws.com) → **Projects** → your project → **Additional info** → **Region** (e.g. `us-east-2`, `eu-west-1`, `ap-southeast-2`).  
+   Set **the same Region everywhere**:
+
+   ```bash
+   export AWS_REGION="<your-project-home-region>"
+   export AWS_DEFAULT_REGION="$AWS_REGION"
+   ```
+
+   In `envs/dev/terraform.tfvars` (copy from example): `aws_region = "<your-project-home-region>"`.
+
+   Many `explicit deny in a service control policy` errors on S3/Lambda/EC2 are **Region mismatch**, not missing IAM. See [AWS Builder: fixing SCP deny](https://builder.aws.com/content/3KXqVfIYB2dJkiTDARJRMtPn8na/fixing-explicit-deny-in-a-service-control-policy-on-aws).
+
+2. **Quick test before Terraform:**
+
+   ```bash
+   aws s3api create-bucket --bucket "finnhub-region-test-$(date +%s)" --region "$AWS_REGION"
+   ```
+
+   (Add `--create-bucket-configuration LocationConstraint=$AWS_REGION` if `AWS_REGION` is not `us-east-1`.) Delete the test bucket in the console when done.
+
+**Learning cost:** an empty private S3 bucket + 14-day lifecycle is typically **pennies or free** within Free Tier; keep spend limits enabled in AWS Settings.
+
+**If you later want classic Terraform/IAM without project SCPs:** a separate **[Sign up for AWS (advanced)](https://docs.aws.amazon.com/accounts/latest/reference/sign-up-for-aws.html)** account (new email) gives traditional free tier + full regions — still set billing alerts; no need to “upgrade” your current AWS (new) account.
+
+### `AccessDenied` on `s3:CreateBucket` with **explicit deny in a service control policy**
+
+Your IAM user is in an **AWS Organization** whose **SCP** blocks creating S3 buckets (even if the user has `AdministratorAccess`). The error names something like `service_control_policy/p-...`.
+
+**This cannot be fixed in Terraform.** Someone with **AWS Organizations admin** access (often a different payer/management account) must either:
+
+- Allow `s3:CreateBucket` for your account or OU, or  
+- Provision an approved staging bucket and give your IAM user access to that bucket only.
+
+For a **personal learning project**, a **standalone AWS account** (not linked to a restrictive org) is usually the fastest path. AWS Academy, employer, or sandbox orgs often lock down S3.
+
+To confirm the org:
+
+```bash
+aws organizations describe-account --account-id "$(aws sts get-caller-identity --query Account --output text)" 2>/dev/null || echo "No org API access (not an admin)"
+```
 
 ### `InvalidClientTokenId` / invalid security token (AWS)
 
