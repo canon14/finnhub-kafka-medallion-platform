@@ -25,6 +25,7 @@ finnhub-postgres-consumer = "ingestion.consumer.postgres_consumer:main"
 [project.optional-dependencies]
 cloud = [
     "boto3>=1.35,<2",
+    "pyarrow>=18,<22",
     "snowflake-connector-python>=3.12,<4",
 ]
 airflow = [

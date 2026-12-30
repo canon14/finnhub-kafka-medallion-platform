@@ -28,14 +28,15 @@ CREATE INDEX IF NOT EXISTS idx_raw_finnhub_trades_symbol_ts
 CREATE TABLE IF NOT EXISTS pipeline_watermarks (
     pipeline_name     VARCHAR(128) PRIMARY KEY,
     last_ingested_at  TIMESTAMPTZ NOT NULL,
+    last_event_id     VARCHAR(64) NOT NULL DEFAULT '',
     last_kafka_offset BIGINT,
     last_batch_id     VARCHAR(64),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Seed initial watermark so the first Airflow run pulls from the beginning
-INSERT INTO pipeline_watermarks (pipeline_name, last_ingested_at, last_kafka_offset, last_batch_id)
-VALUES ('pg_to_snowflake_finnhub_trades', '1970-01-01 00:00:00+00', -1, 'INIT')
+INSERT INTO pipeline_watermarks (pipeline_name, last_ingested_at, last_event_id, last_kafka_offset, last_batch_id)
+VALUES ('pg_to_minio_finnhub_trades', '1970-01-01 00:00:00+00', '', -1, 'INIT')
 ON CONFLICT (pipeline_name) DO NOTHING;
 
 -- Optional: separate metadata database for Airflow

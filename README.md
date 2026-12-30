@@ -1,6 +1,6 @@
 # Finnhub Kafka Medallion Platform
 
-Finnhub streaming ingestion, Kafka, and medallion warehouse pipelines (bronze landing in Postgres, batch export toward Snowflake via Airflow).
+Finnhub streaming ingestion, Kafka, and medallion warehouse pipelines (bronze landing in Postgres, batch export to MinIO, then Snowflake via Airflow).
 
 ## Ingestion services
 
@@ -45,15 +45,40 @@ cd /path/to/finnhub-kafka-medallion-platform
 
    `finnhub_airflow_init` is a **one-shot** container: it runs DB migrations and creates the `admin` user, then **exits**. That is expected—check with `docker compose ... ps -a` for `Exited (0)`, not `Up`. Web UI: http://localhost:8081 (login `admin` / `admin`). Ensure `.env` includes `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN` (see `.env.example`).
 
+   **MinIO** (S3-compatible staging): API http://localhost:9000, console http://localhost:9001. Log in with `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env`. `finnhub_minio_init` is also one-shot: it creates bucket `finnhub-staging` and exits 0. Inside Compose, clients use `MINIO_ENDPOINT=http://minio:9000`.
+
+   After changing the Airflow image (`docker/airflow.Dockerfile`), rebuild:
+
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file .env up -d --build airflow-webserver airflow-scheduler
+   ```
+
+## Postgres → MinIO export (Airflow)
+
+DAG [`pg_to_minio_finnhub_trades`](airflow/dags/pg_to_minio_finnhub_trades.py) runs every 5 minutes (or trigger it in the UI). It reads new `raw_finnhub_trades` rows using watermark `pg_to_minio_finnhub_trades` and writes Parquet to:
+
+```text
+s3://finnhub-staging/staging/finnhub_trades/dt=YYYY-MM-DD/hour=HH/run_id=<run>/part-00000.parquet
+```
+
+Defaults: 10,000 rows per file, 100,000 rows per run (`EXPORT_ROWS_PER_FILE`, `EXPORT_MAX_ROWS_PER_RUN`). The watermark advances only after uploads succeed.
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
+  airflow dags unpause pg_to_minio_finnhub_trades
+docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
+  airflow dags trigger pg_to_minio_finnhub_trades
+```
+
 3. Install the package (Python 3.11+) and run producer and consumer as described in the READMEs above. On the host, use `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` and `POSTGRES_HOST=localhost` where noted.
 
 ## Tests
 
-Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required):
+Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and MinIO export path helpers:
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_trade_kafka_contract.py -v
+pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py -v
 ```
 
 Postgres schema and watermark tables are initialized via `docker/postgres/init.sql`.
