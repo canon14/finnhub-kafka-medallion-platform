@@ -1,5 +1,14 @@
 # Copy to terraform.tfvars (gitignored) if you want non-defaults.
 # Do not put secrets in this file.
 
-aws_region      = "us-east-1"
-snowflake_role  = "ACCOUNTADMIN"
+# AWS (new) project home Region — must match settings.aws.com → Projects → Region.
+aws_region                        = "us-east-2"
+snowflake_role                    = "ACCOUNTADMIN"
+staging_lifecycle_expiration_days = 14
+
+# Optional: override default finnhub-staging-dev-<aws_account_id>
+# staging_bucket_name = "my-unique-finnhub-staging-dev"
+
+# After Step C (storage integration), from DESC INTEGRATION:
+# snowflake_storage_aws_iam_user_arn  = "arn:aws:iam::424941260672:user/abc00000-s"
+# snowflake_storage_aws_external_id   = "SFCRITICAL=1_2_3..."
