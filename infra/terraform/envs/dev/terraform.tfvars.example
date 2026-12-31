@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (gitignored) if you want non-defaults.
+# Do not put secrets in this file.
+
+snowflake_role = "ACCOUNTADMIN"
+database_name  = "FINNHUB_DW"
+warehouse_name = "FINNHUB_XSMALL_WH"
+app_role_name  = "FINNHUB_RW_ROLE"
+
+# Add your Snowsight login if you want to query as FINNHUB_RW_ROLE in the UI.
+# Usernames with spaces must match Snowflake exactly.
+grant_app_role_to_users = [
+  "TERRAFORM_SVC",
+  # "Your Snowsight Username",
+]
