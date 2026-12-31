@@ -85,7 +85,7 @@ terraform apply
 
 ## Snowflake objects (Flyway)
 
-Flyway creates `stg_` staging tables, `int_` silver views, `fct_` gold dynamic tables, `sem_` semantic views, the internal stage, and the Parquet file format. See [`flyway/README.md`](flyway/README.md). Airflow loads MinIO Parquet into staging; Snowflake refreshes gold.
+Flyway creates `stg_` staging tables, `int_` silver views, `fct_` gold dynamic tables, `sem_` semantic views, the internal stage, and the Parquet file format. Bronze objects are versioned (`V`) migrations. Silver, gold, and semantic are repeatable (`R`) migrations. See [`flyway/README.md`](flyway/README.md). Airflow loads MinIO Parquet into staging; Snowflake refreshes gold.
 
 ```bash
 cd flyway
@@ -97,7 +97,7 @@ Snowflake JDBC may log `169.254.169.254` / `metadata.google.internal` timeouts o
 
 ## MinIO → Snowflake medallion (Airflow)
 
-DAG [`minio_to_snowflake_finnhub_trades`](airflow/dags/minio_to_snowflake_finnhub_trades.py) PUTs MinIO Parquet into `@FINNHUB_DW.BRONZE.MINIO_LANDING`, `COPY INTO` a load table, and `MERGE`s `BRONZE.STG_FINNHUB_TRADES` on `EVENT_ID`. It then refreshes `GOLD.FCT_TRADES_DAILY`. Silver and semantic stay Flyway views. Snowflake primary keys are informational, so the staging MERGE keeps re-runs idempotent.
+DAG [`minio_to_snowflake_finnhub_trades`](airflow/dags/minio_to_snowflake_finnhub_trades.py) PUTs MinIO Parquet into `@FINNHUB_DW.BRONZE.MINIO_LANDING`, `COPY INTO` a load table, and `MERGE`s `BRONZE.STG_FINNHUB_TRADES` on `EVENT_ID`. It then refreshes `GOLD.FCT_TRADES_DAILY`. Silver and semantic stay Flyway repeatable views. Snowflake primary keys are informational, so the staging MERGE keeps re-runs idempotent.
 
 ```bash
 docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
