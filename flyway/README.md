@@ -54,6 +54,10 @@ flyway -environment=dev migrate
 
 After this repo’s CI/CD is enabled, merge Flyway changes to `main` and GitHub Actions runs `flyway migrate`. Laptop migrate remains available for local debugging.
 
+CI lints `flyway/sql` with SQLFluff using the Snowflake dialect. Format locally with `sqlfluff fix flyway/sql` before opening a PR.
+
+If an already applied bronze `V` file is reformatted, Flyway checksums change. After that change is on `main`, run `flyway -environment=dev repair` once so `BRONZE.FLYWAY_SCHEMA_HISTORY` matches the reformatted files, then `migrate` / `validate`.
+
 ## After migrate
 
 ```sql

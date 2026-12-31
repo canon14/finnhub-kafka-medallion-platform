@@ -115,7 +115,7 @@ GitHub Actions runs two workflows:
 
 | Workflow | When | What |
 |---|---|---|
-| [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout |
+| [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout, SQLFluff lint |
 | [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
 
 Pull requests do **not** migrate Snowflake. The warehouse is updated only after `main` changes.
@@ -133,6 +133,13 @@ CD needs these GitHub Actions secrets:
 ```bash
 git checkout -b feature/my-change
 # edit, commit, push the branch, open a PR
+```
+
+Format Snowflake SQL locally before opening a PR:
+
+```bash
+sqlfluff fix flyway/sql
+sqlfluff lint flyway/sql
 ```
 
 ## Tests

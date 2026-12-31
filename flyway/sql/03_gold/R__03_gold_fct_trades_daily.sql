@@ -1,9 +1,9 @@
 -- Gold fact: daily bars maintained by a Snowflake dynamic table.
 CREATE OR REPLACE DYNAMIC TABLE FINNHUB_DW.GOLD.FCT_TRADES_DAILY
-  TARGET_LAG = '120 minutes'
-  WAREHOUSE = FINNHUB_XSMALL_WH
-  REFRESH_MODE = AUTO
-  COMMENT = 'Fact daily trade bars by symbol'
+TARGET_LAG = '120 minutes'
+WAREHOUSE = FINNHUB_XSMALL_WH
+REFRESH_MODE = AUTO
+COMMENT = 'Fact daily trade bars by symbol'
 AS
 SELECT
   TRADE_DATE,
