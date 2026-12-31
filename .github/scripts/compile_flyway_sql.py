@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Compile Flyway SQL in a PR Snowflake schema and keep it for inspection.
+"""Compile changed Flyway SQL in a PR Snowflake schema and keep it for inspection.
 
-Rewrites live medallion object names into CI_<pr_name>, executes every current
-Flyway file in order, copies live bronze rows into the CI staging table, and
-leaves the schema in place after a successful compile. Live
-BRONZE/SILVER/GOLD/SEMANTIC objects are not modified. The schema is dropped
+Builds only the objects changed in the pull request plus their downstream
+dependents. Unchanged upstream objects are read from the live medallion
+schemas. The CI schema stays in place after a successful compile and is dropped
 when the pull request is closed.
 """
 
@@ -12,7 +11,9 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from cryptography.hazmat.backends import default_backend
@@ -25,6 +26,10 @@ LIVE_NAME_RE = re.compile(
     r"FINNHUB_DW\.(BRONZE|SILVER|GOLD|SEMANTIC)\.",
     re.IGNORECASE,
 )
+OBJECT_REF_RE = re.compile(
+    r"\bFINNHUB_DW\.(BRONZE|SILVER|GOLD|SEMANTIC)\.([A-Z0-9_]+)\b",
+    re.IGNORECASE,
+)
 VERSION_RE = re.compile(r"^V(\d+(?:\.\d+)*)__", re.IGNORECASE)
 CREATE_RE = re.compile(
     r"CREATE\s+(?:OR\s+REPLACE\s+)?(?:TRANSIENT\s+)?"
@@ -34,7 +39,15 @@ CREATE_RE = re.compile(
 )
 SAFE_SCHEMA_RE = re.compile(r"^CI_[A-Z0-9_]+$")
 INSPECT_ROLE = "FINNHUB_RW_ROLE"
-BRONZE_STAGING_TABLE = "STG_FINNHUB_TRADES"
+
+
+@dataclass(frozen=True)
+class FlywayModel:
+    path: Path
+    kind: str
+    name: str
+    live_schema: str
+    depends_on: frozenset[str]
 
 
 def sanitize_pr_name(pr_name: str) -> str:
@@ -65,6 +78,21 @@ def rewrite_sql(sql: str, schema: str, database: str = "FINNHUB_DW") -> str:
     return LIVE_NAME_RE.sub(f"{database}.{schema}.", sql)
 
 
+def rewrite_sql_for_selection(
+    sql: str,
+    schema: str,
+    selected: set[str],
+    database: str = "FINNHUB_DW",
+) -> str:
+    def replace(match: re.Match[str]) -> str:
+        object_name = match.group(2).upper()
+        if object_name in selected:
+            return f"{database}.{schema}.{object_name}"
+        return match.group(0)
+
+    return OBJECT_REF_RE.sub(replace, sql)
+
+
 def _version_key(path: Path) -> tuple[int, ...]:
     match = VERSION_RE.match(path.name)
     if not match:
@@ -89,6 +117,97 @@ def created_objects(sql: str) -> list[tuple[str, str]]:
         name = match.group(2).split(".")[-1].upper()
         objects.append((kind, name))
     return objects
+
+
+def created_object_schemas(sql: str) -> list[tuple[str, str, str]]:
+    objects: list[tuple[str, str, str]] = []
+    for match in CREATE_RE.finditer(sql):
+        kind = re.sub(r"\s+", " ", match.group(1).upper())
+        parts = match.group(2).upper().split(".")
+        name = parts[-1]
+        live_schema = parts[-2] if len(parts) >= 2 else ""
+        objects.append((kind, name, live_schema))
+    return objects
+
+
+def referenced_objects(sql: str) -> set[str]:
+    return {match.group(2).upper() for match in OBJECT_REF_RE.finditer(sql)}
+
+
+def parse_models(sql_root: Path = SQL_ROOT) -> dict[str, FlywayModel]:
+    models: dict[str, FlywayModel] = {}
+    for path in flyway_sql_files(sql_root):
+        sql = path.read_text()
+        created = created_object_schemas(sql)
+        if len(created) != 1:
+            raise RuntimeError(f"{path} must create exactly one object")
+        kind, name, live_schema = created[0]
+        if name in models:
+            raise RuntimeError(f"Duplicate Flyway object name: {name}")
+        depends_on = frozenset(referenced_objects(sql) - {name})
+        models[name] = FlywayModel(
+            path=path,
+            kind=kind,
+            name=name,
+            live_schema=live_schema,
+            depends_on=depends_on,
+        )
+    return models
+
+
+def downstream_map(models: dict[str, FlywayModel]) -> dict[str, set[str]]:
+    children = {name: set() for name in models}
+    for model in models.values():
+        for dependency in model.depends_on:
+            if dependency in children:
+                children[dependency].add(model.name)
+    return children
+
+
+def select_models(models: dict[str, FlywayModel], changed_paths: set[Path]) -> set[str]:
+    selected = {
+        model.name
+        for model in models.values()
+        if model.path.resolve() in {path.resolve() for path in changed_paths}
+    }
+    children = downstream_map(models)
+    pending = list(selected)
+    while pending:
+        current = pending.pop()
+        for child in children.get(current, ()):
+            if child not in selected:
+                selected.add(child)
+                pending.append(child)
+    return selected
+
+
+def _git_changed_sql_files() -> list[Path] | None:
+    base_ref = os.environ.get("GITHUB_BASE_REF", "main").strip() or "main"
+    candidates = [f"origin/{base_ref}", base_ref]
+    for candidate in candidates:
+        result = subprocess.run(
+            ["git", "diff", "--name-only", f"{candidate}...HEAD", "--", "flyway/sql"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return [ROOT / line for line in result.stdout.splitlines() if line.strip()]
+    return None
+
+
+def changed_flyway_files(models: dict[str, FlywayModel]) -> list[Path]:
+    override = os.environ.get("SNOWFLAKE_CI_CHANGED_FILES", "").strip()
+    if override:
+        return [ROOT / item.strip() for item in override.split(",") if item.strip()]
+    if os.environ.get("SNOWFLAKE_CI_FULL", "").strip() == "1":
+        return [model.path for model in models.values()]
+    changed = _git_changed_sql_files()
+    if changed is None:
+        print("Could not diff Flyway SQL against the base branch; building every object")
+        return [model.path for model in models.values()]
+    return changed
 
 
 def load_private_key_bytes(path: str) -> bytes:
@@ -158,21 +277,44 @@ def drop_legacy_pr_schemas(cur, database: str) -> None:
             drop_schema(cur, database, stale)
 
 
-def hydrate_ci_staging(cur, database: str, schema: str) -> None:
-    live_table = f"{database}.BRONZE.{BRONZE_STAGING_TABLE}"
-    ci_table = f"{database}.{schema}.{BRONZE_STAGING_TABLE}"
-    live_cols = set(_column_names(cur, live_table))
-    ci_cols = [col for col in _column_names(cur, ci_table) if col in live_cols]
-    if not ci_cols:
-        raise RuntimeError(f"No shared columns between {live_table} and {ci_table}")
-    column_sql = ", ".join(ci_cols)
-    print(f"Copying live bronze rows into {ci_table}")
-    cur.execute(
-        f"INSERT INTO {ci_table} ({column_sql}) SELECT {column_sql} FROM {live_table}"
-    )
+def live_table_exists(cur, database: str, schema: str, table: str) -> bool:
+    names = _show_names(cur, f"SHOW TABLES LIKE '{table}' IN SCHEMA {database}.{schema}")
+    return table.upper() in names
 
 
-def refresh_dynamic_tables(cur, database: str, schema: str, objects: list[tuple[str, str]]) -> None:
+def hydrate_selected_tables(
+    cur,
+    database: str,
+    schema: str,
+    models: dict[str, FlywayModel],
+    selected: set[str],
+) -> None:
+    for name in selected:
+        model = models[name]
+        if model.kind != "TABLE":
+            continue
+        live_table = f"{database}.{model.live_schema}.{model.name}"
+        ci_table = f"{database}.{schema}.{model.name}"
+        if not live_table_exists(cur, database, model.live_schema, model.name):
+            print(f"No live table {live_table}; leaving {ci_table} empty")
+            continue
+        live_cols = set(_column_names(cur, live_table))
+        ci_cols = [col for col in _column_names(cur, ci_table) if col in live_cols]
+        if not ci_cols:
+            raise RuntimeError(f"No shared columns between {live_table} and {ci_table}")
+        column_sql = ", ".join(ci_cols)
+        print(f"Copying live rows into {ci_table}")
+        cur.execute(
+            f"INSERT INTO {ci_table} ({column_sql}) SELECT {column_sql} FROM {live_table}"
+        )
+
+
+def refresh_dynamic_tables(
+    cur,
+    database: str,
+    schema: str,
+    objects: list[tuple[str, str]],
+) -> None:
     for kind, name in objects:
         if kind != "DYNAMIC TABLE":
             continue
@@ -196,10 +338,11 @@ def grant_inspect_access(cur, database: str, schema: str) -> None:
     print(f"Granted inspect access on {database}.{schema} to {role}")
 
 
-def write_job_summary(database: str, schema: str) -> None:
+def write_job_summary(database: str, schema: str, selected: set[str]) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if not summary_path:
         return
+    objects = ", ".join(sorted(selected)) if selected else "(none)"
     Path(summary_path).write_text(
         "\n".join(
             [
@@ -207,10 +350,11 @@ def write_job_summary(database: str, schema: str) -> None:
                 "",
                 f"Inspect `{database}.{schema}` until this pull request is merged or closed.",
                 "",
+                f"Built objects: {objects}",
+                "",
                 "```sql",
                 f"SHOW VIEWS IN SCHEMA {database}.{schema};",
                 f"SHOW DYNAMIC TABLES IN SCHEMA {database}.{schema};",
-                f"SELECT * FROM {database}.{schema}.SEM_TRADES_DAILY LIMIT 20;",
                 "```",
                 "",
             ]
@@ -257,10 +401,22 @@ def verify_objects(cur, database: str, schema: str, objects: list[tuple[str, str
             print(f"Compiled {kind} {database}.{schema}.{name}")
 
 
-def compile_flyway_sql() -> str:
+def compile_flyway_sql() -> str | None:
     database = os.environ.get("SNOWFLAKE_DATABASE", "FINNHUB_DW")
     schema = scratch_schema_name()
-    files = flyway_sql_files()
+    models = parse_models()
+    changed_paths = changed_flyway_files(models)
+    selected = select_models(models, set(changed_paths))
+    if not selected:
+        print("No Flyway SQL changes detected; skipping Snowflake compile")
+        return None
+
+    selected_models = [
+        models[name]
+        for name in (model.name for model in models.values())
+        if name in selected
+    ]
+    print("Selected CI objects: " + ", ".join(model.name for model in selected_models))
     rewritten_objects: list[tuple[str, str]] = []
     conn = snowflake_connect()
     succeeded = False
@@ -271,15 +427,19 @@ def compile_flyway_sql() -> str:
         print(f"Creating scratch schema {database}.{schema}")
         cur.execute(f"CREATE TRANSIENT SCHEMA {database}.{schema}")
         try:
-            for path in files:
-                original = path.read_text()
-                rewritten = rewrite_sql(original, schema, database)
-                if LIVE_NAME_RE.search(rewritten):
-                    raise RuntimeError(f"Live schema name remained in {path}")
-                print(f"Compiling {path.relative_to(ROOT)}")
+            for model in selected_models:
+                original = model.path.read_text()
+                rewritten = rewrite_sql_for_selection(original, schema, selected, database)
+                deferred = referenced_objects(rewritten) - selected - {model.name}
+                if deferred:
+                    print(
+                        f"Deferring upstream objects for {model.name}: "
+                        + ", ".join(sorted(deferred))
+                    )
+                print(f"Compiling {model.path.relative_to(ROOT)}")
                 cur.execute(rewritten)
                 rewritten_objects.extend(created_objects(rewritten))
-            hydrate_ci_staging(cur, database, schema)
+            hydrate_selected_tables(cur, database, schema, models, selected)
             refresh_dynamic_tables(cur, database, schema, rewritten_objects)
             verify_objects(cur, database, schema, rewritten_objects)
             grant_inspect_access(cur, database, schema)
@@ -292,7 +452,7 @@ def compile_flyway_sql() -> str:
     finally:
         conn.close()
     print(f"Snowflake compile check passed; inspect {database}.{schema} until the PR closes")
-    write_job_summary(database, schema)
+    write_job_summary(database, schema, selected)
     return schema
 
 

@@ -113,6 +113,8 @@ jobs:
       GITHUB_PR_NAME: ${{ github.head_ref }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

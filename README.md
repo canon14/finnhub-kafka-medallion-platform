@@ -119,7 +119,7 @@ GitHub Actions runs these workflows:
 | [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
 | [`CD Drop CI schema`](.github/workflows/cd-drop-ci-schema.yml) | pull request closed | drop `FINNHUB_DW.CI_<pr_name>` |
 
-Pull requests do **not** migrate Snowflake. On a PR, CI builds the Flyway SQL into `FINNHUB_DW.CI_<pr_name>`, copies live bronze rows into that schema, and leaves the objects in place so you can query and compare them. `<pr_name>` is the PR branch name, uppercased, with non-alphanumeric characters replaced by `_`. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. After the PR is merged or closed, GitHub Actions drops the CI schema. The warehouse is updated only after `main` changes.
+Pull requests do **not** migrate Snowflake. On a PR, CI builds only the changed Flyway objects and their downstream dependents into `FINNHUB_DW.CI_<pr_name>`. Unchanged upstream objects are read from the live medallion schemas. If a bronze table itself changed, CI copies that live table into the CI schema. The CI objects stay in place so you can query and compare them. `<pr_name>` is the PR branch name, uppercased, with non-alphanumeric characters replaced by `_`. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. After the PR is merged or closed, GitHub Actions drops the CI schema. The warehouse is updated only after `main` changes.
 
 CI Snowflake compile and CD Flyway need these GitHub Actions secrets:
 
@@ -148,6 +148,12 @@ Run the same compile check locally after exporting the Flyway Snowflake variable
 ```bash
 export SNOWFLAKE_CI_SCHEMA="CI_LOCAL_MANUAL"
 python .github/scripts/compile_flyway_sql.py
+```
+
+To rebuild every object locally, set `SNOWFLAKE_CI_FULL=1`. To simulate one changed file:
+
+```bash
+export SNOWFLAKE_CI_CHANGED_FILES="flyway/sql/04_semantic/R__04_semantic_sem_trades_symbol_summary.sql"
 ```
 
 After a successful PR compile, inspect the objects in Snowflake. Example for branch `ci/keep-schema-until-merge`:
