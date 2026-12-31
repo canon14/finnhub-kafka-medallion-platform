@@ -107,6 +107,34 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
 ```
 
 
+## CI/CD
+
+Development happens on a child branch. Open a pull request into `main`. Direct pushes to `main` are blocked.
+
+GitHub Actions runs two workflows:
+
+| Workflow | When | What |
+|---|---|---|
+| [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout |
+| [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
+
+Pull requests do **not** migrate Snowflake. The warehouse is updated only after `main` changes.
+
+CD needs these GitHub Actions secrets:
+
+- `SNOWFLAKE_ORGANIZATION_NAME`
+- `SNOWFLAKE_ACCOUNT_NAME`
+- `SNOWFLAKE_DATABASE`
+- `SNOWFLAKE_WAREHOUSE`
+- `SNOWFLAKE_FLYWAY_USER`
+- `SNOWFLAKE_FLYWAY_ROLE`
+- `SNOWFLAKE_PRIVATE_KEY` (PEM contents of the Flyway RSA private key)
+
+```bash
+git checkout -b feature/my-change
+# edit, commit, push the branch, open a PR
+```
+
 ## Tests
 
 Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and warehouse path helpers:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +44,7 @@ def _build_enriched_event(
         volume=tick.volume,
         trade_ts_ms=tick.trade_ts_ms,
         trade_ts_utc=datetime.fromtimestamp(
-            tick.trade_ts_ms / 1000.0, tz=timezone.utc
+            tick.trade_ts_ms / 1000.0, tz=UTC
         ).isoformat(),
         trade_conditions=tick.conditions,
         ingested_at=ingested_at,
@@ -81,4 +81,4 @@ def test_producer_round_trip_json_consumer_accepts(fixtures_dir: Path) -> None:
     assert wire["trade_ts_utc"] == golden["trade_ts_utc"]
 
     EnrichedTradePayload.model_validate(wire)
-    assert CONSUMER_REQUIRED_KEYS <= wire.keys()
+    assert wire.keys() >= CONSUMER_REQUIRED_KEYS
