@@ -236,7 +236,7 @@ def snowflake_connect():
         account=f"{org}-{account_name}",
         user=os.environ["SNOWFLAKE_FLYWAY_USER"],
         private_key=load_private_key_bytes(key_file),
-        role=os.environ.get("SNOWFLAKE_FLYWAY_ROLE", "ACCOUNTADMIN"),
+        role=os.environ.get("SNOWFLAKE_FLYWAY_ROLE", "FINNHUB_FLYWAY_ROLE"),
         warehouse=os.environ.get("SNOWFLAKE_WAREHOUSE", "FINNHUB_XSMALL_WH"),
         database=os.environ.get("SNOWFLAKE_DATABASE", "FINNHUB_DW"),
     )

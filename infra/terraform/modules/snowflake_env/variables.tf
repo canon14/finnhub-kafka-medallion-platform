@@ -28,8 +28,20 @@ variable "app_role_name" {
   default     = "FINNHUB_RW_ROLE"
 }
 
+variable "flyway_role_name" {
+  description = "Role used by Flyway migrations and GitHub Actions Snowflake CI."
+  type        = string
+  default     = "FINNHUB_FLYWAY_ROLE"
+}
+
 variable "grant_app_role_to_users" {
   description = "Existing Snowflake users that receive the app role (Snowsight login, Terraform user)."
+  type        = set(string)
+  default     = []
+}
+
+variable "grant_flyway_role_to_users" {
+  description = "Existing Snowflake users that receive the Flyway / CI role."
   type        = set(string)
   default     = []
 }

@@ -19,8 +19,19 @@ variable "app_role_name" {
   default = "FINNHUB_RW_ROLE"
 }
 
+variable "flyway_role_name" {
+  type    = string
+  default = "FINNHUB_FLYWAY_ROLE"
+}
+
 variable "grant_app_role_to_users" {
   description = "Existing users that should receive FINNHUB_RW_ROLE."
+  type        = set(string)
+  default     = ["TERRAFORM_SVC"]
+}
+
+variable "grant_flyway_role_to_users" {
+  description = "Existing users that should receive FINNHUB_FLYWAY_ROLE."
   type        = set(string)
   default     = ["TERRAFORM_SVC"]
 }

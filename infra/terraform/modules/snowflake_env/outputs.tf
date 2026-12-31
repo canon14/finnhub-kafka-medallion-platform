@@ -13,3 +13,7 @@ output "warehouse_name" {
 output "app_role_name" {
   value = snowflake_account_role.app.name
 }
+
+output "flyway_role_name" {
+  value = snowflake_account_role.flyway.name
+}

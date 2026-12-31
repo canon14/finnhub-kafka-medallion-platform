@@ -13,3 +13,7 @@ output "snowflake_warehouse" {
 output "snowflake_app_role" {
   value = module.snowflake_env.app_role_name
 }
+
+output "snowflake_flyway_role" {
+  value = module.snowflake_env.flyway_role_name
+}
