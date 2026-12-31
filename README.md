@@ -30,7 +30,7 @@ Snowflake
 | Layer | Owner | What it creates |
 |---|---|---|
 | Local runtime | Docker Compose | Kafka, Postgres, MinIO, Airflow, producer, consumer |
-| Snowflake infrastructure | Terraform | `FINNHUB_DW`, schemas, `FINNHUB_XSMALL_WH`, `FINNHUB_RW_ROLE` |
+| Snowflake infrastructure | Terraform | `FINNHUB_DW`, schemas, `FINNHUB_XSMALL_WH`, `FINNHUB_RW_ROLE`, `FINNHUB_FLYWAY_ROLE` |
 | Snowflake objects | Flyway | file format, stage, `stg_` / `int_` / `fct_` / `sem_` objects |
 | Data movement | Airflow | Postgres → MinIO → Snowflake staging, then gold refresh |
 | Validation and migrate | GitHub Actions | PR checks, Flyway CD, CI schema cleanup |
@@ -51,7 +51,7 @@ Install these before the first run:
 | Finnhub API key | WebSocket trades. Free tier allows one active socket per key |
 | OpenSSL | RSA key pair for Snowflake JWT |
 
-You also need a Snowsight login that can act as `ACCOUNTADMIN` for the first Terraform apply and Flyway migrate.
+You also need a Snowsight login that can act as `ACCOUNTADMIN` for the first Terraform apply. Flyway and GitHub Actions use `FINNHUB_FLYWAY_ROLE` after that apply.
 
 ## 1. Clone and create a Python environment
 
@@ -213,6 +213,7 @@ Terraform creates infrastructure only:
 - schemas `BRONZE`, `SILVER`, `GOLD`, `SEMANTIC`
 - warehouse `FINNHUB_XSMALL_WH`
 - role `FINNHUB_RW_ROLE`
+- role `FINNHUB_FLYWAY_ROLE`
 
 It does not create tables or views. Full notes: [`infra/terraform/README.md`](infra/terraform/README.md).
 
@@ -226,7 +227,7 @@ export SNOWFLAKE_ACCOUNT_NAME="YOUR_ACCOUNT"
 export SNOWFLAKE_DATABASE="FINNHUB_DW"
 export SNOWFLAKE_WAREHOUSE="FINNHUB_XSMALL_WH"
 export SNOWFLAKE_FLYWAY_USER="TERRAFORM_SVC"
-export SNOWFLAKE_FLYWAY_ROLE="ACCOUNTADMIN"
+export SNOWFLAKE_FLYWAY_ROLE="FINNHUB_FLYWAY_ROLE"
 export SNOWFLAKE_PRIVATE_KEY_FILE="$HOME/.snowflake/finnhub-dev/rsa_key.p8"
 
 cd flyway

@@ -20,9 +20,9 @@ State stays local in `envs/dev/` (gitignored). That is enough for solo learning.
 | Database | `FINNHUB_DW` |
 | Schemas | `BRONZE`, `SILVER`, `GOLD`, `SEMANTIC` |
 | Warehouse | `FINNHUB_XSMALL_WH` (X-Small, auto-suspend 60s, auto-resume) |
-| Role | `FINNHUB_RW_ROLE` |
+| Roles | `FINNHUB_RW_ROLE`, `FINNHUB_FLYWAY_ROLE` |
 
-`FINNHUB_RW_ROLE` gets schema privileges to create tables, dynamic tables, views, stages, and file formats, plus future grants so it can use those objects after they exist.
+`FINNHUB_RW_ROLE` is the Airflow / pipeline role. `FINNHUB_FLYWAY_ROLE` is the Flyway and GitHub Actions role. Both get schema privileges to create tables, dynamic tables, views, stages, and file formats, plus grants on objects that already exist. Terraform also transfers ownership of existing Flyway objects to `FINNHUB_FLYWAY_ROLE` so that role can run `CREATE OR REPLACE`.
 
 The warehouse starts suspended, so idle cost stays near zero.
 
@@ -52,7 +52,7 @@ If `TERRAFORM_SVC` still exists, skip user creation and only confirm the public 
 
 ## Find organization + account name
 
-Terraform needs organization name and account name, not the old locator (`HJ63573`).
+Terraform needs organization name and account name, not the old account locator alone.
 
 In Snowsight run:
 
@@ -91,6 +91,7 @@ SHOW DATABASES LIKE 'FINNHUB_DW';
 SHOW SCHEMAS IN DATABASE FINNHUB_DW;
 SHOW WAREHOUSES LIKE 'FINNHUB_XSMALL_WH';
 SHOW GRANTS TO ROLE FINNHUB_RW_ROLE;
+SHOW GRANTS TO ROLE FINNHUB_FLYWAY_ROLE;
 ```
 
 ## Environment variable cheat sheet

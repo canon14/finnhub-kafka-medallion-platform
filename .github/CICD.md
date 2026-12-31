@@ -17,7 +17,7 @@ CI/CD sits on top of a deliberate split of responsibilities:
 
 | Owner | What it owns | What it does not own |
 |---|---|---|
-| Terraform | Snowflake infrastructure: database, schemas, warehouse, role, grants | Tables, views, stages, file formats |
+| Terraform | Snowflake infrastructure: database, schemas, warehouse, roles, grants | Tables, views, stages, file formats |
 | Flyway | Snowflake objects in `BRONZE`, `SILVER`, `GOLD`, `SEMANTIC` | Data movement |
 | Airflow | Data flow: Postgres → MinIO → Snowflake staging, then gold refresh | Object definitions |
 | GitHub Actions | Validation on PRs, Flyway migrate on `main`, CI schema cleanup | Local Docker stack, Terraform apply |
@@ -114,12 +114,12 @@ Snowflake jobs authenticate with JWT. The private key is stored as a GitHub Acti
 
 | Secret | Meaning |
 |---|---|
-| `SNOWFLAKE_ORGANIZATION_NAME` | Org name, currently `RJDLJFQ` |
-| `SNOWFLAKE_ACCOUNT_NAME` | Account name, currently `HJ63573` |
+| `SNOWFLAKE_ORGANIZATION_NAME` | Snowflake organization name from `CURRENT_ORGANIZATION_NAME()` |
+| `SNOWFLAKE_ACCOUNT_NAME` | Snowflake account name from `CURRENT_ACCOUNT_NAME()` |
 | `SNOWFLAKE_DATABASE` | `FINNHUB_DW` |
 | `SNOWFLAKE_WAREHOUSE` | `FINNHUB_XSMALL_WH` |
 | `SNOWFLAKE_FLYWAY_USER` | Service user, currently `TERRAFORM_SVC` |
-| `SNOWFLAKE_FLYWAY_ROLE` | Role used by Flyway and CI, currently `ACCOUNTADMIN` |
+| `SNOWFLAKE_FLYWAY_ROLE` | Role used by Flyway and CI, currently `FINNHUB_FLYWAY_ROLE` |
 | `SNOWFLAKE_PRIVATE_KEY` | PEM contents of the RSA private key |
 
 The Snowflake account identifier used by the Python connector is `{organization}-{account}`.
@@ -127,16 +127,18 @@ The Snowflake account identifier used by the Python connector is `{organization}
 Laptop equivalents live in the environment, not in git:
 
 ```bash
-export SNOWFLAKE_ORGANIZATION_NAME="RJDLJFQ"
-export SNOWFLAKE_ACCOUNT_NAME="HJ63573"
+export SNOWFLAKE_ORGANIZATION_NAME="YOUR_ORG"
+export SNOWFLAKE_ACCOUNT_NAME="YOUR_ACCOUNT"
 export SNOWFLAKE_DATABASE="FINNHUB_DW"
 export SNOWFLAKE_WAREHOUSE="FINNHUB_XSMALL_WH"
 export SNOWFLAKE_FLYWAY_USER="TERRAFORM_SVC"
-export SNOWFLAKE_FLYWAY_ROLE="ACCOUNTADMIN"
+export SNOWFLAKE_FLYWAY_ROLE="FINNHUB_FLYWAY_ROLE"
 export SNOWFLAKE_PRIVATE_KEY_FILE="$HOME/.snowflake/finnhub-dev/rsa_key.p8"
 ```
 
-CI compile grants inspect access on the PR schema to `FINNHUB_RW_ROLE`. Query the CI objects with a role that can use that schema. `ACCOUNTADMIN` can always see them.
+Terraform creates `FINNHUB_FLYWAY_ROLE` and grants it warehouse, schema, and CI-schema privileges. `ACCOUNTADMIN` stays on Terraform apply only.
+
+CI compile grants inspect access on the PR schema to `FINNHUB_RW_ROLE`. Query the CI objects with a role that can use that schema.
 
 ## CI jobs
 
@@ -512,7 +514,7 @@ or set `GITHUB_PR_NAME` / `SNOWFLAKE_CI_SCHEMA` to the schema you created, then 
 | `Snowflake compile` fails on SQL | invalid Snowflake SQL, missing upstream object, or bad rewrite | Read the job log; the failing file name is printed |
 | Compile skipped unexpectedly | git diff found no `flyway/sql` change | Confirm the SQL file is committed and the PR base is `main` |
 | CI schema missing after a green compile | PR did not change Flyway SQL, or compile was skipped | Check the Snowflake compile log |
-| Cannot query the CI schema | role lacks grants | Use `ACCOUNTADMIN`, or `FINNHUB_RW_ROLE` after the grant step |
+| Cannot query the CI schema | role lacks grants | Use `FINNHUB_RW_ROLE` after the grant step, or `FINNHUB_FLYWAY_ROLE` |
 | Flyway CD checksum mismatch | an applied bronze `V` file was edited | Restore the applied text, or `flyway repair` after the new text is on `main` |
 | `flyway` cannot resolve env vars | laptop shell is missing exports | Export the Snowflake variables before `info` / `migrate` |
 | PR create says no commits between `main` and the branch | branch was pushed at `main`'s SHA | Commit on the child branch, then `git push -u origin HEAD` |

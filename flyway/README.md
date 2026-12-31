@@ -37,12 +37,12 @@ Edit an `R__` file in place when a downstream definition changes. Add a new bron
 ## Run migrations
 
 ```bash
-export SNOWFLAKE_ORGANIZATION_NAME="RJDLJFQ"
-export SNOWFLAKE_ACCOUNT_NAME="HJ63573"
+export SNOWFLAKE_ORGANIZATION_NAME="YOUR_ORG"
+export SNOWFLAKE_ACCOUNT_NAME="YOUR_ACCOUNT"
 export SNOWFLAKE_DATABASE="FINNHUB_DW"
 export SNOWFLAKE_WAREHOUSE="FINNHUB_XSMALL_WH"
 export SNOWFLAKE_FLYWAY_USER="TERRAFORM_SVC"
-export SNOWFLAKE_FLYWAY_ROLE="ACCOUNTADMIN"
+export SNOWFLAKE_FLYWAY_ROLE="FINNHUB_FLYWAY_ROLE"
 export SNOWFLAKE_PRIVATE_KEY_FILE="$HOME/.snowflake/finnhub-dev/rsa_key.p8"
 
 cd flyway
@@ -50,7 +50,7 @@ flyway -environment=dev info
 flyway -environment=dev migrate
 ```
 
-`ACCOUNTADMIN` is used for the first migrate so Flyway can create `BRONZE.FLYWAY_SCHEMA_HISTORY`. Later runs can switch `SNOWFLAKE_FLYWAY_ROLE` to `FINNHUB_RW_ROLE` after that table exists and grants are confirmed.
+Apply Terraform before the first Flyway run. Terraform creates `FINNHUB_FLYWAY_ROLE`, grants it object privileges, and transfers ownership of existing Flyway objects so this role can run `CREATE OR REPLACE`. Do not use `ACCOUNTADMIN` for Flyway or CI.
 
 After this repo’s CI/CD is enabled, merge Flyway changes to `main` and GitHub Actions runs `flyway migrate`. Laptop migrate remains available for local debugging.
 
