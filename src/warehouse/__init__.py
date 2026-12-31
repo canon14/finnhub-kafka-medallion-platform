@@ -1,1 +1,1 @@
-"""Warehouse batch jobs (Postgres landing → MinIO staging)."""
+"""Warehouse batch jobs (Postgres landing → MinIO → Snowflake staging)."""

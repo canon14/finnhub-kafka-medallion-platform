@@ -158,6 +158,7 @@ services:
       - ../src:/opt/airflow/src
       - ../transforms:/opt/airflow/transforms
       - ../tests:/opt/airflow/tests
+      - ${SNOWFLAKE_PRIVATE_KEY_HOST_FILE}:/run/secrets/snowflake_rsa_key.p8:ro
     command: webserver
     depends_on:
       airflow-init:
@@ -183,6 +184,7 @@ services:
       - ../src:/opt/airflow/src
       - ../transforms:/opt/airflow/transforms
       - ../tests:/opt/airflow/tests
+      - ${SNOWFLAKE_PRIVATE_KEY_HOST_FILE}:/run/secrets/snowflake_rsa_key.p8:ro
     command: scheduler
     depends_on:
       airflow-init:

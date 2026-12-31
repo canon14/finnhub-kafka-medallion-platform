@@ -1,0 +1,4 @@
+-- Airflow PUTs MinIO Parquet here, then COPY INTO staging.
+CREATE STAGE IF NOT EXISTS FINNHUB_DW.BRONZE.MINIO_LANDING
+  FILE_FORMAT = FINNHUB_DW.BRONZE.FINNHUB_PARQUET
+  COMMENT = 'Internal stage for Airflow PUT of MinIO Parquet';

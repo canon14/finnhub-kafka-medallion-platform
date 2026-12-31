@@ -28,8 +28,8 @@ resource "snowflake_account_role" "app" {
 }
 
 # --- Grants for FINNHUB_RW_ROLE ---
-# Tables, views, stages, and file formats are created later outside Terraform.
-# Future grants let the app role use those objects after they exist.
+# Tables, views, dynamic tables, stages, and file formats are created later
+# outside Terraform. Future grants let the app role use those objects after they exist.
 
 resource "snowflake_grant_privileges_to_account_role" "app_warehouse" {
   account_role_name = snowflake_account_role.app.name
@@ -56,6 +56,7 @@ resource "snowflake_grant_privileges_to_account_role" "app_schemas" {
   privileges = [
     "USAGE",
     "CREATE TABLE",
+    "CREATE DYNAMIC TABLE",
     "CREATE STAGE",
     "CREATE FILE FORMAT",
     "CREATE VIEW",
@@ -73,6 +74,19 @@ resource "snowflake_grant_privileges_to_account_role" "app_future_tables" {
   on_schema_object {
     future {
       object_type_plural = "TABLES"
+      in_schema          = each.value.fully_qualified_name
+    }
+  }
+}
+
+resource "snowflake_grant_privileges_to_account_role" "app_future_dynamic_tables" {
+  for_each = snowflake_schema.medallion
+
+  account_role_name = snowflake_account_role.app.name
+  privileges        = ["SELECT", "OPERATE", "MONITOR"]
+  on_schema_object {
+    future {
+      object_type_plural = "DYNAMIC TABLES"
       in_schema          = each.value.fully_qualified_name
     }
   }

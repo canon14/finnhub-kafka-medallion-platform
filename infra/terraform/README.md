@@ -2,7 +2,7 @@
 
 This stack sets up Snowflake **infrastructure only**: warehouse, database, schemas, role, and grants.
 
-Tables, views, stages, and file formats are created later with SQL or pipeline jobs, not Terraform.
+Tables, views, stages, and file formats are created later with Flyway, not Terraform. Airflow moves data through those objects.
 
 ```text
 infra/terraform/
@@ -22,7 +22,7 @@ State stays local in `envs/dev/` (gitignored). That is enough for solo learning.
 | Warehouse | `FINNHUB_XSMALL_WH` (X-Small, auto-suspend 60s, auto-resume) |
 | Role | `FINNHUB_RW_ROLE` |
 
-`FINNHUB_RW_ROLE` gets schema privileges to create tables, views, stages, and file formats, plus future grants so it can use those objects after they exist.
+`FINNHUB_RW_ROLE` gets schema privileges to create tables, dynamic tables, views, stages, and file formats, plus future grants so it can use those objects after they exist.
 
 The warehouse starts suspended, so idle cost stays near zero.
 

@@ -11,7 +11,7 @@ Snowflake infrastructure for the Finnhub medallion warehouse. This module does *
 | Warehouse | `FINNHUB_XSMALL_WH` (X-Small, auto-suspend 60s) |
 | Role | `FINNHUB_RW_ROLE` |
 
-Schema grants let `FINNHUB_RW_ROLE` create tables, views, stages, and file formats later. Future grants cover objects created after apply.
+Schema grants let `FINNHUB_RW_ROLE` create tables, dynamic tables, views, stages, and file formats later. Future grants cover objects created after apply.
 
 ## Smoke test (Snowsight)
 

@@ -74,7 +74,7 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
 
 ## Snowflake warehouse (Terraform)
 
-Terraform sets up Snowflake infrastructure only: `FINNHUB_DW`, medallion schemas, `FINNHUB_XSMALL_WH`, and `FINNHUB_RW_ROLE`. Tables, views, stages, and file formats are created later outside Terraform. See [`infra/terraform/README.md`](infra/terraform/README.md).
+Terraform sets up Snowflake infrastructure only: `FINNHUB_DW`, medallion schemas, `FINNHUB_XSMALL_WH`, and `FINNHUB_RW_ROLE`. See [`infra/terraform/README.md`](infra/terraform/README.md).
 
 ```bash
 cd infra/terraform/envs/dev
@@ -83,14 +83,37 @@ terraform plan
 terraform apply
 ```
 
+## Snowflake objects (Flyway)
+
+Flyway creates `stg_` staging tables, `int_` silver views, `fct_` gold dynamic tables, `sem_` semantic views, the internal stage, and the Parquet file format. See [`flyway/README.md`](flyway/README.md). Airflow loads MinIO Parquet into staging; Snowflake refreshes gold.
+
+```bash
+cd flyway
+flyway -environment=dev info
+flyway -environment=dev migrate
+```
+
+Snowflake JDBC may log `169.254.169.254` / `metadata.google.internal` timeouts on a laptop. Those probes are harmless if `flyway info` still lists the migrations.
+
+## MinIO → Snowflake medallion (Airflow)
+
+DAG [`minio_to_snowflake_finnhub_trades`](airflow/dags/minio_to_snowflake_finnhub_trades.py) PUTs MinIO Parquet into `@FINNHUB_DW.BRONZE.MINIO_LANDING`, `COPY INTO` a load table, and `MERGE`s `BRONZE.STG_FINNHUB_TRADES` on `EVENT_ID`. It then refreshes `GOLD.FCT_TRADES_DAILY`. Silver and semantic stay Flyway views. Snowflake primary keys are informational, so the staging MERGE keeps re-runs idempotent.
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
+  airflow dags unpause minio_to_snowflake_finnhub_trades
+docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
+  airflow dags trigger minio_to_snowflake_finnhub_trades
+```
+
 
 ## Tests
 
-Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and MinIO export path helpers:
+Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and warehouse path helpers:
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py -v
+pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py tests/test_snowflake_load.py -v
 ```
 
 Postgres schema and watermark tables are initialized via `docker/postgres/init.sql`.

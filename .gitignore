@@ -11,3 +11,7 @@ __pycache__/
 **/*.tfstate.*
 infra/terraform/**/terraform.tfvars
 infra/terraform/**/*.auto.tfvars
+
+# Flyway local overrides
+flyway/flyway.local.toml
+flyway/*.conf

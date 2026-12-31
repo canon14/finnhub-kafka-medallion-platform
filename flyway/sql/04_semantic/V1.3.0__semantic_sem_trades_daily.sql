@@ -1,0 +1,16 @@
+-- Business-facing semantic view over the gold fact.
+CREATE OR REPLACE VIEW FINNHUB_DW.SEMANTIC.SEM_TRADES_DAILY
+COMMENT = 'Semantic daily trade metrics for consumers and Cortex'
+AS
+SELECT
+  TRADE_DATE,
+  SYMBOL,
+  TRADE_COUNT,
+  TOTAL_VOLUME,
+  VWAP,
+  OPEN_PRICE,
+  HIGH_PRICE,
+  LOW_PRICE,
+  CLOSE_PRICE,
+  UPDATED_AT
+FROM FINNHUB_DW.GOLD.FCT_TRADES_DAILY;

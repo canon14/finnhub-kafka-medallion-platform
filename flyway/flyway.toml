@@ -1,0 +1,17 @@
+# Run Flyway from this directory:
+#   cd flyway
+#   flyway -environment=dev info
+#
+# Secrets stay in the environment. Do not put the private key in this file.
+
+[flyway]
+locations = ["filesystem:sql"]
+defaultSchema = "BRONZE"
+createSchemas = false
+table = "FLYWAY_SCHEMA_HISTORY"
+cleanDisabled = true
+validateMigrationNaming = true
+
+[environments.dev]
+url = "jdbc:snowflake://${env.SNOWFLAKE_ORGANIZATION_NAME}-${env.SNOWFLAKE_ACCOUNT_NAME}.snowflakecomputing.com/?db=${env.SNOWFLAKE_DATABASE}&warehouse=${env.SNOWFLAKE_WAREHOUSE}&role=${env.SNOWFLAKE_FLYWAY_ROLE}&schema=BRONZE&authenticator=snowflake_jwt&private_key_file=${env.SNOWFLAKE_PRIVATE_KEY_FILE}"
+user = "${env.SNOWFLAKE_FLYWAY_USER}"
