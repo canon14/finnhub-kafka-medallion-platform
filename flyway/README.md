@@ -56,7 +56,7 @@ After this repo’s CI/CD is enabled, merge Flyway changes to `main` and GitHub 
 
 CI lints `flyway/sql` with SQLFluff using the Snowflake dialect. Format locally with `sqlfluff fix flyway/sql` before opening a PR.
 
-On pull requests, CI also compiles the current Flyway SQL in a scratch schema `FINNHUB_DW.CI_PR_<pr>_<run>` and drops that schema afterward. Live medallion objects are not migrated until the PR lands on `main`.
+On pull requests, CI also compiles the current Flyway SQL in `FINNHUB_DW.CI_<pr_name>` and leaves that schema in place so you can query it. Live medallion objects are not migrated until the PR lands on `main`. After the PR is merged or closed, GitHub Actions drops the CI schema.
 
 If an already applied bronze `V` file is reformatted, Flyway checksums change. After that change is on `main`, run `flyway -environment=dev repair` once so `BRONZE.FLYWAY_SCHEMA_HISTORY` matches the reformatted files, then `migrate` / `validate`.
 

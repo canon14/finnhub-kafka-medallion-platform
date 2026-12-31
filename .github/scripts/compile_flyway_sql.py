@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Compile Flyway SQL in a disposable Snowflake schema.
+"""Compile Flyway SQL in a PR Snowflake schema and keep it for inspection.
 
-Rewrites live medallion object names into a scratch schema, executes every
-current Flyway file in order, verifies the objects compile, then drops the
-scratch schema. Live BRONZE/SILVER/GOLD/SEMANTIC objects are not modified.
+Rewrites live medallion object names into CI_<pr_name>, executes every current
+Flyway file in order, copies live bronze rows into the CI staging table, and
+leaves the schema in place after a successful compile. Live
+BRONZE/SILVER/GOLD/SEMANTIC objects are not modified. The schema is dropped
+when the pull request is closed.
 """
 
 from __future__ import annotations
@@ -31,6 +33,15 @@ CREATE_RE = re.compile(
     re.IGNORECASE,
 )
 SAFE_SCHEMA_RE = re.compile(r"^CI_[A-Z0-9_]+$")
+INSPECT_ROLE = "FINNHUB_RW_ROLE"
+BRONZE_STAGING_TABLE = "STG_FINNHUB_TRADES"
+
+
+def sanitize_pr_name(pr_name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", pr_name).strip("_").upper()
+    if not cleaned:
+        raise RuntimeError(f"PR name cannot be converted to a schema identifier: {pr_name}")
+    return cleaned
 
 
 def scratch_schema_name() -> str:
@@ -38,9 +49,12 @@ def scratch_schema_name() -> str:
     if explicit:
         name = explicit
     else:
-        pr_number = os.environ.get("GITHUB_PR_NUMBER", "local").strip() or "local"
-        run_id = os.environ.get("GITHUB_RUN_ID", "manual").strip() or "manual"
-        name = f"CI_PR_{pr_number}_{run_id}"
+        pr_name = (
+            os.environ.get("GITHUB_PR_NAME", "").strip()
+            or os.environ.get("GITHUB_HEAD_REF", "").strip()
+            or "local"
+        )
+        name = f"CI_{sanitize_pr_name(pr_name)}"
     name = re.sub(r"[^A-Z0-9_]", "_", name.upper())
     if not SAFE_SCHEMA_RE.match(name):
         raise RuntimeError(f"Unsafe scratch schema name: {name}")
@@ -116,7 +130,21 @@ def _show_names(cur, sql: str) -> set[str]:
     return {str(row[name_idx]).upper() for row in cur.fetchall()}
 
 
-def drop_stale_pr_schemas(cur, database: str, schema: str) -> None:
+def _column_names(cur, table_name: str) -> list[str]:
+    cur.execute(f"SHOW COLUMNS IN TABLE {table_name}")
+    cols = [col[0].lower() for col in cur.description]
+    name_idx = cols.index("column_name") if "column_name" in cols else 2
+    return [str(row[name_idx]).upper() for row in cur.fetchall()]
+
+
+def drop_schema(cur, database: str, schema: str) -> None:
+    if not SAFE_SCHEMA_RE.match(schema):
+        raise RuntimeError(f"Refusing to drop unsafe schema name: {schema}")
+    print(f"Dropping scratch schema {database}.{schema}")
+    cur.execute(f"DROP SCHEMA IF EXISTS {database}.{schema} CASCADE")
+
+
+def drop_legacy_pr_schemas(cur, database: str) -> None:
     pr_number = os.environ.get("GITHUB_PR_NUMBER", "").strip()
     if not pr_number:
         return
@@ -126,9 +154,68 @@ def drop_stale_pr_schemas(cur, database: str, schema: str) -> None:
     name_idx = cols.index("name") if "name" in cols else 1
     for row in cur.fetchall():
         stale = str(row[name_idx]).upper()
-        if stale != schema and SAFE_SCHEMA_RE.match(stale):
-            print(f"Dropping leftover scratch schema {database}.{stale}")
-            cur.execute(f"DROP SCHEMA IF EXISTS {database}.{stale} CASCADE")
+        if SAFE_SCHEMA_RE.match(stale):
+            drop_schema(cur, database, stale)
+
+
+def hydrate_ci_staging(cur, database: str, schema: str) -> None:
+    live_table = f"{database}.BRONZE.{BRONZE_STAGING_TABLE}"
+    ci_table = f"{database}.{schema}.{BRONZE_STAGING_TABLE}"
+    live_cols = set(_column_names(cur, live_table))
+    ci_cols = [col for col in _column_names(cur, ci_table) if col in live_cols]
+    if not ci_cols:
+        raise RuntimeError(f"No shared columns between {live_table} and {ci_table}")
+    column_sql = ", ".join(ci_cols)
+    print(f"Copying live bronze rows into {ci_table}")
+    cur.execute(
+        f"INSERT INTO {ci_table} ({column_sql}) SELECT {column_sql} FROM {live_table}"
+    )
+
+
+def refresh_dynamic_tables(cur, database: str, schema: str, objects: list[tuple[str, str]]) -> None:
+    for kind, name in objects:
+        if kind != "DYNAMIC TABLE":
+            continue
+        fq_name = f"{database}.{schema}.{name}"
+        print(f"Refreshing {fq_name}")
+        cur.execute(f"ALTER DYNAMIC TABLE {fq_name} REFRESH")
+        cur.execute(f"ALTER DYNAMIC TABLE {fq_name} SUSPEND")
+        print(f"Suspended {fq_name} until the PR is closed")
+
+
+def grant_inspect_access(cur, database: str, schema: str) -> None:
+    role = os.environ.get("SNOWFLAKE_CI_INSPECT_ROLE", INSPECT_ROLE).strip() or INSPECT_ROLE
+    statements = (
+        f"GRANT USAGE ON SCHEMA {database}.{schema} TO ROLE {role}",
+        f"GRANT SELECT ON ALL TABLES IN SCHEMA {database}.{schema} TO ROLE {role}",
+        f"GRANT SELECT ON ALL VIEWS IN SCHEMA {database}.{schema} TO ROLE {role}",
+        f"GRANT SELECT ON ALL DYNAMIC TABLES IN SCHEMA {database}.{schema} TO ROLE {role}",
+    )
+    for sql in statements:
+        cur.execute(sql)
+    print(f"Granted inspect access on {database}.{schema} to {role}")
+
+
+def write_job_summary(database: str, schema: str) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    Path(summary_path).write_text(
+        "\n".join(
+            [
+                "## Snowflake CI schema",
+                "",
+                f"Inspect `{database}.{schema}` until this pull request is merged or closed.",
+                "",
+                "```sql",
+                f"SHOW VIEWS IN SCHEMA {database}.{schema};",
+                f"SHOW DYNAMIC TABLES IN SCHEMA {database}.{schema};",
+                f"SELECT * FROM {database}.{schema}.SEM_TRADES_DAILY LIMIT 20;",
+                "```",
+                "",
+            ]
+        )
+    )
 
 
 def assert_live_objects(cur, database: str) -> None:
@@ -176,11 +263,13 @@ def compile_flyway_sql() -> str:
     files = flyway_sql_files()
     rewritten_objects: list[tuple[str, str]] = []
     conn = snowflake_connect()
+    succeeded = False
     try:
         cur = conn.cursor()
-        drop_stale_pr_schemas(cur, database, schema)
+        drop_legacy_pr_schemas(cur, database)
+        drop_schema(cur, database, schema)
         print(f"Creating scratch schema {database}.{schema}")
-        cur.execute(f"CREATE TRANSIENT SCHEMA IF NOT EXISTS {database}.{schema}")
+        cur.execute(f"CREATE TRANSIENT SCHEMA {database}.{schema}")
         try:
             for path in files:
                 original = path.read_text()
@@ -190,15 +279,20 @@ def compile_flyway_sql() -> str:
                 print(f"Compiling {path.relative_to(ROOT)}")
                 cur.execute(rewritten)
                 rewritten_objects.extend(created_objects(rewritten))
+            hydrate_ci_staging(cur, database, schema)
+            refresh_dynamic_tables(cur, database, schema, rewritten_objects)
             verify_objects(cur, database, schema, rewritten_objects)
+            grant_inspect_access(cur, database, schema)
             assert_live_objects(cur, database)
+            succeeded = True
         finally:
-            print(f"Dropping scratch schema {database}.{schema}")
-            cur.execute(f"DROP SCHEMA IF EXISTS {database}.{schema} CASCADE")
+            if not succeeded:
+                drop_schema(cur, database, schema)
         cur.close()
     finally:
         conn.close()
-    print("Snowflake compile check passed")
+    print(f"Snowflake compile check passed; inspect {database}.{schema} until the PR closes")
+    write_job_summary(database, schema)
     return schema
 
 

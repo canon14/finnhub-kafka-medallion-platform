@@ -110,6 +110,7 @@ jobs:
       SNOWFLAKE_FLYWAY_ROLE: ${{ secrets.SNOWFLAKE_FLYWAY_ROLE }}
       SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
       GITHUB_PR_NUMBER: ${{ github.event.pull_request.number }}
+      GITHUB_PR_NAME: ${{ github.head_ref }}
     steps:
       - uses: actions/checkout@v4
 
@@ -135,5 +136,5 @@ jobs:
           printf '%s\n' "${SNOWFLAKE_PRIVATE_KEY}" > "${KEY_FILE}"
           echo "SNOWFLAKE_PRIVATE_KEY_FILE=${KEY_FILE}" >> "$GITHUB_ENV"
 
-      - name: Compile Flyway SQL in a scratch schema
+      - name: Compile Flyway SQL in a PR schema
         run: python .github/scripts/compile_flyway_sql.py
