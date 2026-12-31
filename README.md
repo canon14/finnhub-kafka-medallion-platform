@@ -327,7 +327,7 @@ Development happens on a child branch. Open a pull request into `main`. Direct p
 
 Pull requests do not migrate Snowflake. CI builds the changed Flyway objects into `FINNHUB_DW.CI_<pr_name>` so they can be queried before merge. After merge, Flyway CD updates the live warehouse.
 
-Full pipeline notes, secrets, inspection SQL, and failure modes: [`.github/README.md`](.github/README.md).
+Full pipeline notes, secrets, inspection SQL, and failure modes: [`.github/CICD.md`](.github/CICD.md).
 
 ## Repository map
 
