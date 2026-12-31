@@ -72,6 +72,18 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
 
 3. Install the package (Python 3.11+) and run producer and consumer as described in the READMEs above. On the host, use `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` and `POSTGRES_HOST=localhost` where noted.
 
+## Snowflake warehouse (Terraform)
+
+Terraform sets up Snowflake infrastructure only: `FINNHUB_DW`, medallion schemas, `FINNHUB_XSMALL_WH`, and `FINNHUB_RW_ROLE`. Tables, views, stages, and file formats are created later outside Terraform. See [`infra/terraform/README.md`](infra/terraform/README.md).
+
+```bash
+cd infra/terraform/envs/dev
+terraform init
+terraform plan
+terraform apply
+```
+
+
 ## Tests
 
 Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and MinIO export path helpers:
