@@ -1,67 +1,262 @@
 # Finnhub Kafka Medallion Platform
 
-Finnhub streaming ingestion, Kafka, and medallion warehouse pipelines (bronze landing in Postgres, batch export to MinIO, then Snowflake via Airflow).
+This project streams US stock trades from Finnhub into a local medallion warehouse. Kafka and Postgres land the raw events. Airflow exports Parquet to MinIO and loads Snowflake. Terraform creates the Snowflake infrastructure. Flyway creates the warehouse objects. GitHub Actions validates pull requests and migrates Snowflake after merge.
 
-## Ingestion services
+Use this README to reproduce the full pipeline from a clean machine. Deeper notes live next to each component.
 
-Component-level docs live next to the entrypoints:
-
-| Service | Documentation | Entry script |
-| :--- | :--- | :--- |
-| Finnhub WebSocket → Kafka (bronze publish) | [Producer README](src/ingestion/producer/README.md) | `src/ingestion/producer/finnhub_producer.py` |
-| Kafka → Postgres (bronze landing) | [Consumer README](src/ingestion/consumer/README.md) | `src/ingestion/consumer/postgres_consumer.py` |
+## Architecture
 
 ```text
-Finnhub WS  →  Kafka (finnhub.trades.raw)  →  Postgres (raw_finnhub_trades)
-                  finnhub.trades.dlq              pipeline_watermarks → …
+Finnhub WebSocket
+        │
+        ▼
+Kafka  finnhub.trades.raw          invalid frames → finnhub.trades.dlq
+        │
+        ▼
+Postgres  raw_finnhub_trades       bronze landing
+        │
+        ▼
+MinIO  staging/finnhub_trades/...  Parquet batches
+        │
+        ▼
+Snowflake
+  BRONZE.STG_FINNHUB_TRADES
+  SILVER.INT_FINNHUB_TRADES
+  GOLD.FCT_TRADES_DAILY            dynamic table
+  SEMANTIC.SEM_TRADES_DAILY
+  SEMANTIC.SEM_TRADES_SYMBOL_SUMMARY
 ```
 
-### Ingestion timing (at a glance)
+| Layer | Owner | What it creates |
+|---|---|---|
+| Local runtime | Docker Compose | Kafka, Postgres, MinIO, Airflow, producer, consumer |
+| Snowflake infrastructure | Terraform | `FINNHUB_DW`, schemas, `FINNHUB_XSMALL_WH`, `FINNHUB_RW_ROLE` |
+| Snowflake objects | Flyway | file format, stage, `stg_` / `int_` / `fct_` / `sem_` objects |
+| Data movement | Airflow | Postgres → MinIO → Snowflake staging, then gold refresh |
+| Validation and migrate | GitHub Actions | PR checks, Flyway CD, CI schema cleanup |
 
-The **producer** does not poll Finnhub on a timer; Finnhub’s WebSocket **pushes** trades as they happen, and each frame is published to Kafka right away (with up to ~50 ms Kafka `linger.ms` batching). The **consumer** batches Kafka reads into Postgres on row count and time thresholds (`BATCH_SIZE`, `FLUSH_INTERVAL_SEC`). See [producer timing](src/ingestion/producer/README.md#timing--ingestion-latency) and [consumer batching](src/ingestion/consumer/README.md#timing--postgres-batching) for full detail.
+Bronze Flyway files are versioned (`V`). Silver, gold, and semantic files are repeatable (`R`). Airflow writes only to staging. Downstream objects read from staging.
 
-## Local stack
+## Prerequisites
 
-Run **all** `docker compose` commands from the **repository root** (where `.env` and `docker/` live). If your shell is in `src/ingestion/producer`, `cd` up first or paths like `--env-file .env` and `-f docker/docker-compose.yml` will not resolve.
+Install these before the first run:
+
+| Tool | Why |
+|---|---|
+| Docker Desktop | Local Kafka, Postgres, MinIO, Airflow |
+| Python 3.11–3.13 | Package install and tests. This repo pins 3.12.9 in `.python-version` |
+| Terraform 1.9+ | Snowflake infrastructure |
+| Flyway CLI | Snowflake object migrations |
+| Snowflake account | Warehouse |
+| Finnhub API key | WebSocket trades. Free tier allows one active socket per key |
+| OpenSSL | RSA key pair for Snowflake JWT |
+
+You also need a Snowsight login that can act as `ACCOUNTADMIN` for the first Terraform apply and Flyway migrate.
+
+## 1. Clone and create a Python environment
 
 ```bash
-cd /path/to/finnhub-kafka-medallion-platform
+git clone https://github.com/canon14/finnhub-kafka-medallion-platform.git
+cd finnhub-kafka-medallion-platform
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
 ```
 
-1. Copy `.env.example` to `.env` and set `FINNHUB_API_KEY` (and Postgres password).
-2. Start infrastructure:
+Run every later command from the repository root unless a step says otherwise.
 
-   ```bash
-   docker compose -f docker/docker-compose.yml --env-file .env up -d
-   ```
+## 2. Create a Snowflake RSA key pair
 
-   To run ingestion **inside** the Compose network (`kafka:9092`, `postgres` — same as repo `.env`), build one shared image (`docker/ingestion.Dockerfile` installs the project via `pip install .` from `pyproject.toml`) and start producer + consumer:
+Snowflake login for Terraform, Flyway, and Airflow uses key-pair JWT. Keep the private key outside the repo.
 
-   ```bash
-   docker compose -f docker/docker-compose.yml --env-file .env up -d --build finnhub-producer postgres-consumer
-   ```
-
-   After code or dependency changes, rebuild with `--build`. Locally you can also `pip install -e .` and run `finnhub-producer` / `finnhub-postgres-consumer` from the repo root.
-
-   `finnhub_airflow_init` is a **one-shot** container: it runs DB migrations and creates the `admin` user, then **exits**. That is expected—check with `docker compose ... ps -a` for `Exited (0)`, not `Up`. Web UI: http://localhost:8081 (login `admin` / `admin`). Ensure `.env` includes `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN` (see `.env.example`).
-
-   **MinIO** (S3-compatible staging): API http://localhost:9000, console http://localhost:9001. Log in with `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env`. `finnhub_minio_init` is also one-shot: it creates bucket `finnhub-staging` and exits 0. Inside Compose, clients use `MINIO_ENDPOINT=http://minio:9000`.
-
-   After changing the Airflow image (`docker/airflow.Dockerfile`), rebuild:
-
-   ```bash
-   docker compose -f docker/docker-compose.yml --env-file .env up -d --build airflow-webserver airflow-scheduler
-   ```
-
-## Postgres → MinIO export (Airflow)
-
-DAG [`pg_to_minio_finnhub_trades`](airflow/dags/pg_to_minio_finnhub_trades.py) runs every 5 minutes (or trigger it in the UI). It reads new `raw_finnhub_trades` rows using watermark `pg_to_minio_finnhub_trades` and writes Parquet to:
-
-```text
-s3://finnhub-staging/staging/finnhub_trades/dt=YYYY-MM-DD/hour=HH/run_id=<run>/part-00000.parquet
+```bash
+mkdir -p "$HOME/.snowflake/finnhub-dev"
+openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out "$HOME/.snowflake/finnhub-dev/rsa_key.p8" -nocrypt
+openssl rsa -in "$HOME/.snowflake/finnhub-dev/rsa_key.p8" -pubout -out "$HOME/.snowflake/finnhub-dev/rsa_key.pub"
 ```
 
-Defaults: 10,000 rows per file, 100,000 rows per run (`EXPORT_ROWS_PER_FILE`, `EXPORT_MAX_ROWS_PER_RUN`). The watermark advances only after uploads succeed.
+Copy the public key body for the Snowflake user:
+
+```bash
+grep -v 'BEGIN\|END' "$HOME/.snowflake/finnhub-dev/rsa_key.pub" | tr -d '\n'
+```
+
+## 3. Bootstrap the Snowflake service user
+
+In Snowsight, as `ACCOUNTADMIN`:
+
+```sql
+SELECT CURRENT_ORGANIZATION_NAME(), CURRENT_ACCOUNT_NAME(), CURRENT_ACCOUNT();
+
+CREATE USER IF NOT EXISTS TERRAFORM_SVC
+  TYPE = SERVICE
+  COMMENT = 'Terraform provisioning (dev)';
+
+GRANT ROLE ACCOUNTADMIN TO USER TERRAFORM_SVC;
+
+ALTER USER TERRAFORM_SVC SET RSA_PUBLIC_KEY='paste_public_key_here';
+```
+
+Save the organization name and account name. Terraform and Flyway need those two values. The older account locator alone is not enough.
+
+## 4. Configure `.env`
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env`:
+
+1. Set `FINNHUB_API_KEY`.
+2. Change `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD` from the example values.
+3. Update `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN` so the password matches `POSTGRES_PASSWORD`.
+4. Set Snowflake values:
+   - `SNOWFLAKE_ORGANIZATION_NAME`
+   - `SNOWFLAKE_ACCOUNT_NAME`
+   - `SNOWFLAKE_ACCOUNT` as `org-account`
+   - `SNOWFLAKE_PRIVATE_KEY_HOST_FILE` to the absolute path of `rsa_key.p8`
+
+`.env` is gitignored. Do not commit it.
+
+Inside Docker, Kafka is `kafka:9092` and Postgres is `postgres`. On the host, use `localhost:29092` and `localhost`.
+
+## 5. Start the local stack
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env up -d --build
+```
+
+This starts Kafka, Postgres, Adminer, MinIO, Airflow, the Finnhub producer, and the Postgres consumer.
+
+Check status:
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env ps -a
+```
+
+Expected one-shot containers:
+
+- `finnhub_minio_init` creates bucket `finnhub-staging` and exits 0
+- `finnhub_airflow_init` migrates the Airflow metadata DB, creates user `admin`, and exits 0
+
+Those two containers should show `Exited (0)`, not `Up`.
+
+Local UIs:
+
+| Service | URL | Login |
+|---|---|---|
+| Airflow | http://localhost:8081 | `admin` / `admin` |
+| MinIO console | http://localhost:9001 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` |
+| Adminer | http://localhost:8080 | Postgres credentials from `.env` |
+
+If you change ingestion or Airflow code, rebuild:
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env up -d --build
+```
+
+To run the producer and consumer on the host instead of in Compose:
+
+```bash
+KAFKA_BOOTSTRAP_SERVERS=localhost:29092 finnhub-producer
+KAFKA_BOOTSTRAP_SERVERS=localhost:29092 POSTGRES_HOST=localhost finnhub-postgres-consumer
+```
+
+Finnhub trade volume is highest during US market hours. Outside those hours the producer can sit connected with few or no ticks.
+
+## 6. Confirm bronze landing in Postgres
+
+Wait until the producer and consumer have been running, then:
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file .env exec postgres \
+  psql -U finnhub_user -d finnhub_stream -c "SELECT COUNT(*) FROM raw_finnhub_trades;"
+```
+
+You should see a growing row count after trades arrive. Component details:
+
+- [Producer README](src/ingestion/producer/README.md)
+- [Consumer README](src/ingestion/consumer/README.md)
+
+Postgres tables come from [`docker/postgres/init.sql`](docker/postgres/init.sql). That script runs only on first volume creation. To rerun it, recreate the volume with `docker compose ... down -v`.
+
+## 7. Create Snowflake infrastructure with Terraform
+
+Export JWT credentials. Unset password variables so the provider does not see both password and private key.
+
+```bash
+export SNOWFLAKE_ORGANIZATION_NAME="YOUR_ORG"
+export SNOWFLAKE_ACCOUNT_NAME="YOUR_ACCOUNT"
+export SNOWFLAKE_USER="TERRAFORM_SVC"
+export SNOWFLAKE_ROLE="ACCOUNTADMIN"
+export SNOWFLAKE_AUTHENTICATOR="SNOWFLAKE_JWT"
+export SNOWFLAKE_PRIVATE_KEY="$(cat "$HOME/.snowflake/finnhub-dev/rsa_key.p8")"
+unset SNOWFLAKE_PASSWORD SNOWFLAKE_PROFILE
+```
+
+Apply:
+
+```bash
+cd infra/terraform/envs/dev
+cp terraform.tfvars.example terraform.tfvars
+# optional: add your Snowsight username to grant_app_role_to_users
+terraform init
+terraform plan
+terraform apply
+cd ../../..
+```
+
+Terraform creates infrastructure only:
+
+- database `FINNHUB_DW`
+- schemas `BRONZE`, `SILVER`, `GOLD`, `SEMANTIC`
+- warehouse `FINNHUB_XSMALL_WH`
+- role `FINNHUB_RW_ROLE`
+
+It does not create tables or views. Full notes: [`infra/terraform/README.md`](infra/terraform/README.md).
+
+## 8. Create Snowflake objects with Flyway
+
+Flyway must run from `flyway/` with `-environment=dev`. Export a different set of variables than Terraform:
+
+```bash
+export SNOWFLAKE_ORGANIZATION_NAME="YOUR_ORG"
+export SNOWFLAKE_ACCOUNT_NAME="YOUR_ACCOUNT"
+export SNOWFLAKE_DATABASE="FINNHUB_DW"
+export SNOWFLAKE_WAREHOUSE="FINNHUB_XSMALL_WH"
+export SNOWFLAKE_FLYWAY_USER="TERRAFORM_SVC"
+export SNOWFLAKE_FLYWAY_ROLE="ACCOUNTADMIN"
+export SNOWFLAKE_PRIVATE_KEY_FILE="$HOME/.snowflake/finnhub-dev/rsa_key.p8"
+
+cd flyway
+flyway -environment=dev info
+flyway -environment=dev migrate
+flyway -environment=dev validate
+cd ..
+```
+
+After migrate, Snowflake should contain:
+
+| Layer | Object |
+|---|---|
+| Bronze | `BRONZE.FINNHUB_PARQUET` |
+| Bronze | `BRONZE.MINIO_LANDING` |
+| Bronze | `BRONZE.STG_FINNHUB_TRADES` |
+| Silver | `SILVER.INT_FINNHUB_TRADES` |
+| Gold | `GOLD.FCT_TRADES_DAILY` |
+| Semantic | `SEMANTIC.SEM_TRADES_DAILY` |
+| Semantic | `SEMANTIC.SEM_TRADES_SYMBOL_SUMMARY` |
+
+Snowflake JDBC may log `169.254.169.254` / `metadata.google.internal` timeouts on a laptop. Those probes are harmless if `flyway info` still lists the migrations.
+
+Object layout and later `ALTER` / `R` edits: [`flyway/README.md`](flyway/README.md).
+
+## 9. Run the Airflow DAGs
+
+Both DAGs are scheduled every 5 minutes and start paused until you unpause them.
+
+Postgres → MinIO:
 
 ```bash
 docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
@@ -70,34 +265,13 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
   airflow dags trigger pg_to_minio_finnhub_trades
 ```
 
-3. Install the package (Python 3.11+) and run producer and consumer as described in the READMEs above. On the host, use `KAFKA_BOOTSTRAP_SERVERS=localhost:29092` and `POSTGRES_HOST=localhost` where noted.
+That DAG reads new `raw_finnhub_trades` rows from watermark `pg_to_minio_finnhub_trades` and writes:
 
-## Snowflake warehouse (Terraform)
-
-Terraform sets up Snowflake infrastructure only: `FINNHUB_DW`, medallion schemas, `FINNHUB_XSMALL_WH`, and `FINNHUB_RW_ROLE`. See [`infra/terraform/README.md`](infra/terraform/README.md).
-
-```bash
-cd infra/terraform/envs/dev
-terraform init
-terraform plan
-terraform apply
+```text
+s3://finnhub-staging/staging/finnhub_trades/dt=YYYY-MM-DD/hour=HH/run_id=<run>/part-00000.parquet
 ```
 
-## Snowflake objects (Flyway)
-
-Flyway creates `stg_` staging tables, `int_` silver views, `fct_` gold dynamic tables, `sem_` semantic views, the internal stage, and the Parquet file format. Bronze objects are versioned (`V`) migrations. Silver, gold, and semantic are repeatable (`R`) migrations. See [`flyway/README.md`](flyway/README.md). Airflow loads MinIO Parquet into staging; Snowflake refreshes gold.
-
-```bash
-cd flyway
-flyway -environment=dev info
-flyway -environment=dev migrate
-```
-
-Snowflake JDBC may log `169.254.169.254` / `metadata.google.internal` timeouts on a laptop. Those probes are harmless if `flyway info` still lists the migrations.
-
-## MinIO → Snowflake medallion (Airflow)
-
-DAG [`minio_to_snowflake_finnhub_trades`](airflow/dags/minio_to_snowflake_finnhub_trades.py) PUTs MinIO Parquet into `@FINNHUB_DW.BRONZE.MINIO_LANDING`, `COPY INTO` a load table, and `MERGE`s `BRONZE.STG_FINNHUB_TRADES` on `EVENT_ID`. It then refreshes `GOLD.FCT_TRADES_DAILY`. Silver and semantic stay Flyway repeatable views. Snowflake primary keys are informational, so the staging MERGE keeps re-runs idempotent.
+MinIO → Snowflake:
 
 ```bash
 docker compose -f docker/docker-compose.yml --env-file .env exec airflow-scheduler \
@@ -106,12 +280,44 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
   airflow dags trigger minio_to_snowflake_finnhub_trades
 ```
 
+That DAG PUTs Parquet to `@FINNHUB_DW.BRONZE.MINIO_LANDING`, `COPY INTO` a load table, and `MERGE`s `BRONZE.STG_FINNHUB_TRADES` on `EVENT_ID`. It then refreshes `GOLD.FCT_TRADES_DAILY`. Silver and semantic objects are views, so they show the new gold rows without a separate rebuild.
+
+Confirm the DAG runs succeeded in the Airflow UI before querying Snowflake.
+
+## 10. Verify the warehouse
+
+In Snowsight:
+
+```sql
+SELECT COUNT(*) FROM FINNHUB_DW.BRONZE.STG_FINNHUB_TRADES;
+SELECT COUNT(*) FROM FINNHUB_DW.SILVER.INT_FINNHUB_TRADES;
+SELECT COUNT(*) FROM FINNHUB_DW.GOLD.FCT_TRADES_DAILY;
+SELECT * FROM FINNHUB_DW.SEMANTIC.SEM_TRADES_DAILY ORDER BY TRADE_DATE, SYMBOL;
+SELECT * FROM FINNHUB_DW.SEMANTIC.SEM_TRADES_SYMBOL_SUMMARY ORDER BY SYMBOL;
+```
+
+Staging and silver counts should match. Gold and semantic daily counts are one row per trade date and symbol. The symbol summary is one row per symbol.
+
+## Tests
+
+These tests do not need Kafka, Postgres, MinIO, or Snowflake:
+
+```bash
+pip install -e ".[dev]"
+ruff check src airflow/dags tests .github/scripts
+pytest tests/test_trade_kafka_contract.py \
+       tests/test_pg_to_minio_layout.py \
+       tests/test_snowflake_load.py \
+       tests/test_compile_flyway_sql.py -v
+python .github/scripts/check_flyway_layout.py
+sqlfluff lint flyway/sql
+```
+
+Golden Kafka payloads live under [`tests/fixtures/`](tests/fixtures/).
 
 ## CI/CD
 
 Development happens on a child branch. Open a pull request into `main`. Direct pushes to `main` are blocked.
-
-GitHub Actions runs these workflows:
 
 | Workflow | When | What |
 |---|---|---|
@@ -119,62 +325,45 @@ GitHub Actions runs these workflows:
 | [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
 | [`CD Drop CI schema`](.github/workflows/cd-drop-ci-schema.yml) | pull request closed | drop `FINNHUB_DW.CI_<pr_name>` |
 
-Pull requests do **not** migrate Snowflake. On a PR, CI builds only the changed Flyway objects and their downstream dependents into `FINNHUB_DW.CI_<pr_name>`. Unchanged upstream objects are read from the live medallion schemas. If a bronze table itself changed, CI copies that live table into the CI schema. The CI objects stay in place so you can query and compare them. `<pr_name>` is the PR branch name, uppercased, with non-alphanumeric characters replaced by `_`. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. After the PR is merged or closed, GitHub Actions drops the CI schema. The warehouse is updated only after `main` changes.
+Pull requests do not migrate Snowflake. CI builds the changed Flyway objects into `FINNHUB_DW.CI_<pr_name>` so they can be queried before merge. After merge, Flyway CD updates the live warehouse.
 
-CI Snowflake compile and CD Flyway need these GitHub Actions secrets:
+Full pipeline notes, secrets, inspection SQL, and failure modes: [`.github/README.md`](.github/README.md).
 
-- `SNOWFLAKE_ORGANIZATION_NAME`
-- `SNOWFLAKE_ACCOUNT_NAME`
-- `SNOWFLAKE_DATABASE`
-- `SNOWFLAKE_WAREHOUSE`
-- `SNOWFLAKE_FLYWAY_USER`
-- `SNOWFLAKE_FLYWAY_ROLE`
-- `SNOWFLAKE_PRIVATE_KEY` (PEM contents of the Flyway RSA private key)
+## Repository map
+
+```text
+.
+├── airflow/dags/                 Airflow DAGs
+├── docker/                       Compose stack and Postgres init SQL
+├── flyway/                       Snowflake object migrations
+├── infra/terraform/              Snowflake infrastructure
+├── src/ingestion/                Finnhub producer and Postgres consumer
+├── src/warehouse/                MinIO export and Snowflake load
+├── tests/                        Contract and helper tests
+├── .github/                      CI/CD workflows, scripts, and handbook
+├── .env.example                  Local configuration template
+└── pyproject.toml                Package, pytest, ruff, SQLFluff
+```
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `docker compose` cannot find `.env` | Run Compose from the repository root |
+| Producer publishes nothing | Market hours, `FINNHUB_API_KEY`, and whether another process already holds the free-tier socket |
+| Postgres count stays 0 | `docker compose ... logs postgres-consumer` and Kafka topic `finnhub.trades.raw` |
+| Airflow UI is down | `finnhub_airflow_init` should be `Exited (0)`; rebuild if the image changed |
+| Airflow Snowflake task fails on the key file | `SNOWFLAKE_PRIVATE_KEY_HOST_FILE` must be an absolute path that exists before Compose starts |
+| Terraform login 404 | Use organization name + account name, not the locator alone |
+| Terraform `private_key` conflicts with `password` | `unset SNOWFLAKE_PASSWORD SNOWFLAKE_PROFILE` |
+| Flyway cannot resolve env vars | Export the Flyway variables and run from `flyway/` with `-environment=dev` |
+| Flyway checksum mismatch | An applied bronze `V` file changed. See [`flyway/README.md`](flyway/README.md) |
+| Gold count stays 0 after a successful load | Confirm `minio_to_snowflake_finnhub_trades` refreshed `FCT_TRADES_DAILY` |
+
+## Stop the stack
 
 ```bash
-git checkout -b feature/my-change
-# edit, commit, push the branch, open a PR
+docker compose -f docker/docker-compose.yml --env-file .env down
 ```
 
-Format Snowflake SQL locally before opening a PR:
-
-```bash
-sqlfluff fix flyway/sql
-sqlfluff lint flyway/sql
-```
-
-Run the same compile check locally after exporting the Flyway Snowflake variables:
-
-```bash
-export SNOWFLAKE_CI_SCHEMA="CI_LOCAL_MANUAL"
-python .github/scripts/compile_flyway_sql.py
-```
-
-To rebuild every object locally, set `SNOWFLAKE_CI_FULL=1`. To simulate one changed file:
-
-```bash
-export SNOWFLAKE_CI_CHANGED_FILES="flyway/sql/04_semantic/R__04_semantic_sem_trades_symbol_summary.sql"
-```
-
-After a successful PR compile, inspect the objects in Snowflake. Example for branch `ci/keep-schema-until-merge`:
-
-```sql
-SHOW SCHEMAS LIKE 'CI_%' IN DATABASE FINNHUB_DW;
-SELECT * FROM FINNHUB_DW.CI_CI_KEEP_SCHEMA_UNTIL_MERGE.FCT_TRADES_DAILY;
-SELECT TRADE_DATE, SYMBOL, TRADE_COUNT, TOTAL_VOLUME, VWAP
-FROM FINNHUB_DW.GOLD.FCT_TRADES_DAILY
-MINUS
-SELECT TRADE_DATE, SYMBOL, TRADE_COUNT, TOTAL_VOLUME, VWAP
-FROM FINNHUB_DW.CI_CI_KEEP_SCHEMA_UNTIL_MERGE.FCT_TRADES_DAILY;
-```
-
-## Tests
-
-Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and warehouse path helpers:
-
-```bash
-pip install -e ".[dev]"
-pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py tests/test_snowflake_load.py tests/test_compile_flyway_sql.py -v
-```
-
-Postgres schema and watermark tables are initialized via `docker/postgres/init.sql`.
+Add `-v` only when you intend to delete local Kafka, Postgres, and MinIO data.
