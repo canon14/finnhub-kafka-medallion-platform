@@ -115,12 +115,12 @@ GitHub Actions runs two workflows:
 
 | Workflow | When | What |
 |---|---|---|
-| [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout, SQLFluff lint |
+| [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout, SQLFluff lint, Snowflake compile |
 | [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
 
-Pull requests do **not** migrate Snowflake. The warehouse is updated only after `main` changes.
+Pull requests do **not** migrate Snowflake. On a PR, CI copies the Flyway SQL into a disposable `FINNHUB_DW.CI_PR_<pr>_<run>` schema, compiles it, then drops that schema. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. The warehouse is updated only after `main` changes.
 
-CD needs these GitHub Actions secrets:
+CI Snowflake compile and CD Flyway need these GitHub Actions secrets:
 
 - `SNOWFLAKE_ORGANIZATION_NAME`
 - `SNOWFLAKE_ACCOUNT_NAME`
@@ -142,13 +142,20 @@ sqlfluff fix flyway/sql
 sqlfluff lint flyway/sql
 ```
 
+Run the same scratch-schema compile check locally after exporting the Flyway Snowflake variables:
+
+```bash
+export SNOWFLAKE_CI_SCHEMA="CI_LOCAL_MANUAL"
+python .github/scripts/compile_flyway_sql.py
+```
+
 ## Tests
 
 Kafka **producer–consumer payload contracts** (golden JSON under [`tests/fixtures/`](tests/fixtures/), no broker required) and warehouse path helpers:
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py tests/test_snowflake_load.py -v
+pytest tests/test_trade_kafka_contract.py tests/test_pg_to_minio_layout.py tests/test_snowflake_load.py tests/test_compile_flyway_sql.py -v
 ```
 
 Postgres schema and watermark tables are initialized via `docker/postgres/init.sql`.
