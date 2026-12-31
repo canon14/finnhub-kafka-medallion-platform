@@ -111,14 +111,15 @@ docker compose -f docker/docker-compose.yml --env-file .env exec airflow-schedul
 
 Development happens on a child branch. Open a pull request into `main`. Direct pushes to `main` are blocked.
 
-GitHub Actions runs two workflows:
+GitHub Actions runs these workflows:
 
 | Workflow | When | What |
 |---|---|---|
 | [`CI`](.github/workflows/ci.yml) | pull requests and pushes to `main` | pytest, ruff, Terraform validate, Flyway layout, SQLFluff lint, Snowflake compile |
 | [`CD Flyway`](.github/workflows/cd-flyway.yml) | merge to `main` that changes `flyway/` | `flyway migrate` against Snowflake |
+| [`CD Drop CI schema`](.github/workflows/cd-drop-ci-schema.yml) | pull request closed | drop `FINNHUB_DW.CI_<pr_name>` |
 
-Pull requests do **not** migrate Snowflake. On a PR, CI copies the Flyway SQL into a disposable `FINNHUB_DW.CI_PR_<pr>_<run>` schema, compiles it, then drops that schema. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. The warehouse is updated only after `main` changes.
+Pull requests do **not** migrate Snowflake. On a PR, CI builds the Flyway SQL into `FINNHUB_DW.CI_<pr_name>`, copies live bronze rows into that schema, and leaves the objects in place so you can query and compare them. `<pr_name>` is the PR branch name, uppercased, with non-alphanumeric characters replaced by `_`. Live `BRONZE` / `SILVER` / `GOLD` / `SEMANTIC` objects stay unchanged. After the PR is merged or closed, GitHub Actions drops the CI schema. The warehouse is updated only after `main` changes.
 
 CI Snowflake compile and CD Flyway need these GitHub Actions secrets:
 
@@ -142,11 +143,23 @@ sqlfluff fix flyway/sql
 sqlfluff lint flyway/sql
 ```
 
-Run the same scratch-schema compile check locally after exporting the Flyway Snowflake variables:
+Run the same compile check locally after exporting the Flyway Snowflake variables:
 
 ```bash
 export SNOWFLAKE_CI_SCHEMA="CI_LOCAL_MANUAL"
 python .github/scripts/compile_flyway_sql.py
+```
+
+After a successful PR compile, inspect the objects in Snowflake. Example for branch `ci/keep-schema-until-merge`:
+
+```sql
+SHOW SCHEMAS LIKE 'CI_%' IN DATABASE FINNHUB_DW;
+SELECT * FROM FINNHUB_DW.CI_CI_KEEP_SCHEMA_UNTIL_MERGE.FCT_TRADES_DAILY;
+SELECT TRADE_DATE, SYMBOL, TRADE_COUNT, TOTAL_VOLUME, VWAP
+FROM FINNHUB_DW.GOLD.FCT_TRADES_DAILY
+MINUS
+SELECT TRADE_DATE, SYMBOL, TRADE_COUNT, TOTAL_VOLUME, VWAP
+FROM FINNHUB_DW.CI_CI_KEEP_SCHEMA_UNTIL_MERGE.FCT_TRADES_DAILY;
 ```
 
 ## Tests

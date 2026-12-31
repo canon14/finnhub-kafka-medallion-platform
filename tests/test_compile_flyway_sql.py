@@ -13,11 +13,26 @@ def test_rewrite_sql_replaces_live_medallion_schemas() -> None:
         "CREATE OR REPLACE VIEW FINNHUB_DW.SILVER.INT_FINNHUB_TRADES AS "
         "SELECT * FROM FINNHUB_DW.BRONZE.STG_FINNHUB_TRADES"
     )
-    rewritten = compile_flyway_sql.rewrite_sql(sql, "CI_PR_3_99")
-    assert "FINNHUB_DW.CI_PR_3_99.INT_FINNHUB_TRADES" in rewritten
-    assert "FINNHUB_DW.CI_PR_3_99.STG_FINNHUB_TRADES" in rewritten
+    rewritten = compile_flyway_sql.rewrite_sql(sql, "CI_KEEP_SCHEMA_UNTIL_MERGE")
+    assert "FINNHUB_DW.CI_KEEP_SCHEMA_UNTIL_MERGE.INT_FINNHUB_TRADES" in rewritten
+    assert "FINNHUB_DW.CI_KEEP_SCHEMA_UNTIL_MERGE.STG_FINNHUB_TRADES" in rewritten
     assert "FINNHUB_DW.SILVER." not in rewritten
     assert "FINNHUB_DW.BRONZE." not in rewritten
+
+
+def test_scratch_schema_name_uses_pr_branch(monkeypatch) -> None:
+    monkeypatch.delenv("SNOWFLAKE_CI_SCHEMA", raising=False)
+    monkeypatch.setenv("GITHUB_PR_NAME", "ggozali_test_create_symbol_summary_semantic")
+    assert (
+        compile_flyway_sql.scratch_schema_name()
+        == "CI_GGOZALI_TEST_CREATE_SYMBOL_SUMMARY_SEMANTIC"
+    )
+
+
+def test_scratch_schema_name_sanitizes_hyphens(monkeypatch) -> None:
+    monkeypatch.delenv("SNOWFLAKE_CI_SCHEMA", raising=False)
+    monkeypatch.setenv("GITHUB_PR_NAME", "ci/keep-schema-until-merge")
+    assert compile_flyway_sql.scratch_schema_name() == "CI_CI_KEEP_SCHEMA_UNTIL_MERGE"
 
 
 def test_flyway_sql_files_follow_medallion_order() -> None:
@@ -29,16 +44,21 @@ def test_flyway_sql_files_follow_medallion_order() -> None:
     ]
     assert files[3].startswith("R__02_")
     assert files[4].startswith("R__03_")
-    assert files[5].startswith("R__04_")
+    assert all(name.startswith("R__04_") for name in files[5:])
 
 
 def test_created_objects_reads_rewritten_view_name() -> None:
-    sql = "CREATE OR REPLACE VIEW FINNHUB_DW.CI_PR_3_99.SEM_TRADES_DAILY AS SELECT 1"
+    sql = (
+        "CREATE OR REPLACE VIEW FINNHUB_DW.CI_KEEP_SCHEMA_UNTIL_MERGE.SEM_TRADES_DAILY "
+        "AS SELECT 1"
+    )
     assert compile_flyway_sql.created_objects(sql) == [("VIEW", "SEM_TRADES_DAILY")]
 
 
 def test_rewritten_flyway_files_leave_no_live_schema_names() -> None:
     for path in compile_flyway_sql.flyway_sql_files():
-        rewritten = compile_flyway_sql.rewrite_sql(path.read_text(), "CI_PR_3_99")
+        rewritten = compile_flyway_sql.rewrite_sql(
+            path.read_text(), "CI_KEEP_SCHEMA_UNTIL_MERGE"
+        )
         assert compile_flyway_sql.LIVE_NAME_RE.search(rewritten) is None
         assert compile_flyway_sql.created_objects(rewritten)
