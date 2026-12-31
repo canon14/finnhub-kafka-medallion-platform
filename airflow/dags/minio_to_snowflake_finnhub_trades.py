@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
@@ -17,7 +17,7 @@ def _load(**_context) -> dict:
 with DAG(
     dag_id="minio_to_snowflake_finnhub_trades",
     description="PUT MinIO Parquet into Snowflake staging and refresh gold",
-    start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    start_date=datetime(2026, 1, 1, tzinfo=UTC),
     schedule="*/5 * * * *",
     catchup=False,
     max_active_runs=1,

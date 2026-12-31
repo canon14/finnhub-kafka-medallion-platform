@@ -52,6 +52,8 @@ flyway -environment=dev migrate
 
 `ACCOUNTADMIN` is used for the first migrate so Flyway can create `BRONZE.FLYWAY_SCHEMA_HISTORY`. Later runs can switch `SNOWFLAKE_FLYWAY_ROLE` to `FINNHUB_RW_ROLE` after that table exists and grants are confirmed.
 
+After this repo’s CI/CD is enabled, merge Flyway changes to `main` and GitHub Actions runs `flyway migrate`. Laptop migrate remains available for local debugging.
+
 ## After migrate
 
 ```sql

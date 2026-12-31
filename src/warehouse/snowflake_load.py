@@ -275,7 +275,9 @@ def load_minio_to_snowflake() -> dict[str, Any]:
             "staging_rows": _count(cur, f"SELECT COUNT(*) FROM {STAGING_TABLE}"),
             "silver_rows": _count(cur, "SELECT COUNT(*) FROM FINNHUB_DW.SILVER.INT_FINNHUB_TRADES"),
             "gold_rows": _count(cur, f"SELECT COUNT(*) FROM {GOLD_DYNAMIC_TABLE}"),
-            "semantic_rows": _count(cur, "SELECT COUNT(*) FROM FINNHUB_DW.SEMANTIC.SEM_TRADES_DAILY"),
+            "semantic_rows": _count(
+                cur, "SELECT COUNT(*) FROM FINNHUB_DW.SEMANTIC.SEM_TRADES_DAILY"
+            ),
         }
         cur.close()
     finally:

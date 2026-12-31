@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from warehouse.pg_to_minio import (
     ExportSettings,
@@ -34,7 +34,7 @@ def test_sanitize_run_id_strips_airflow_punctuation() -> None:
 def test_run_prefix_uses_utc_hive_partitions() -> None:
     prefix = run_prefix(
         _settings(),
-        datetime(2026, 12, 30, 17, 6, tzinfo=timezone.utc),
+        datetime(2026, 12, 30, 17, 6, tzinfo=UTC),
         "manual__2026-12-30T17:06:00+00:00",
     )
     assert prefix == (

@@ -10,11 +10,12 @@ backoff and shuts down cleanly on SIGINT/SIGTERM (flush in-flight Kafka sends).
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import signal
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import websockets
@@ -133,7 +134,7 @@ class FinnhubKafkaProducer:
     def _publish_dlq(self, reason: str, raw_text: str, extra: dict[str, Any] | None = None) -> None:
         """Send unparseable or invalid payloads to the DLQ for inspection / replay."""
         dlq_payload = {
-            "failed_at": datetime.now(timezone.utc).isoformat(),
+            "failed_at": datetime.now(UTC).isoformat(),
             "reason": reason,
             "raw_text": raw_text,
             "extra": extra or {},
@@ -171,7 +172,7 @@ class FinnhubKafkaProducer:
             return
 
         # Shared ingestion timestamp for all ticks in this batch frame.
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
 
         for tick_raw in ticks:
             try:
@@ -191,7 +192,7 @@ class FinnhubKafkaProducer:
                 volume=tick.volume,
                 trade_ts_ms=tick.trade_ts_ms,
                 trade_ts_utc=datetime.fromtimestamp(
-                    tick.trade_ts_ms / 1000.0, tz=timezone.utc
+                    tick.trade_ts_ms / 1000.0, tz=UTC
                 ).isoformat(),
                 trade_conditions=tick.conditions,
                 ingested_at=now_iso,
@@ -236,7 +237,7 @@ class FinnhubKafkaProducer:
                     while not self._stop_event.is_set():
                         try:
                             raw_msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             self.producer.poll(0)
                             continue
 
@@ -266,11 +267,9 @@ def main() -> None:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        # Signal handlers are unavailable on some platforms (e.g. Windows).
+        with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, runner.request_stop)
-        except NotImplementedError:
-            # Signal handlers not available on some platforms (e.g. Windows).
-            pass
 
     try:
         loop.run_until_complete(runner.run())

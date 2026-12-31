@@ -17,7 +17,7 @@ import json
 import logging
 import signal
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -164,7 +164,7 @@ class PostgresTradeConsumer:
             )
             return None
 
-        ingested_at = event.ingested_at or datetime.now(timezone.utc).isoformat()
+        ingested_at = event.ingested_at or datetime.now(UTC).isoformat()
         conditions_json = (
             json.dumps(event.trade_conditions) if event.trade_conditions is not None else None
         )

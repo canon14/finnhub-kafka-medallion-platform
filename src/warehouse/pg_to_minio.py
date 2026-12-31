@@ -12,9 +12,10 @@ import json
 import logging
 import os
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Iterable, Sequence
+from datetime import UTC, datetime
+from typing import Any
 
 import boto3
 import psycopg
@@ -119,7 +120,7 @@ def staging_prefix(settings: ExportSettings) -> str:
 
 
 def run_prefix(settings: ExportSettings, run_ts: datetime, run_id: str) -> str:
-    ts = run_ts.astimezone(timezone.utc)
+    ts = run_ts.astimezone(UTC)
     return (
         f"{staging_prefix(settings)}{DATASET_PREFIX}/"
         f"dt={ts:%Y-%m-%d}/hour={ts:%H}/run_id={sanitize_run_id(run_id)}/"
@@ -254,7 +255,7 @@ def advance_watermark(
 def export_new_trades_to_minio(run_id: str, run_ts: datetime | None = None) -> dict[str, Any]:
     """Export new landing rows to MinIO. Safe to retry for the same ``run_id``."""
     settings = ExportSettings.from_env()
-    run_ts = run_ts or datetime.now(timezone.utc)
+    run_ts = run_ts or datetime.now(UTC)
     prefix = run_prefix(settings, run_ts, run_id)
 
     with psycopg.connect(settings.postgres_dsn) as conn:
